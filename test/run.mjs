@@ -169,9 +169,12 @@ function makeMockLlm(mode = 'ok') {
   }
 }
 
-function serviceFor(dir, llm, model = mockModel()) {
+let settingsSeq = 0
+function testSettingsFile() { return path.join(tempRoot, 'settings-' + (++settingsSeq) + '.json') }
+
+function serviceFor(dir, llm, model = mockModel(), settingsFile = testSettingsFile()) {
   const warnings = []
-  return createReviewService({ llm, agentDefaultModel: model, storeDir: dir, logger: { warn: (m) => warnings.push(m), error: () => {}, info: () => {} } })
+  return createReviewService({ llm, agentDefaultModel: model, storeDir: dir, settingsFile, logger: { warn: (m) => warnings.push(m), error: () => {}, info: () => {} } })
 }
 
 await test('Service: upload saves the original bytes and lists it locally', async () => {
@@ -336,7 +339,7 @@ await test('Service: batch timeout releases busy even when the model stream igno
     async resolveModelInfo() { return { context: { contextWindow: 64000 } } },
     async *stream() { await gate; yield { type: 'text-delta', index: 0, text: '太迟了' }; yield { type: 'finish', reason: { kind: 'stop' } } },
   }
-  const service = createReviewService({ llm, agentDefaultModel: mockModel(), storeDir: dir, logger: { warn() {}, error() {}, info() {} }, batchTimeoutMs: 120 })
+  const service = createReviewService({ llm, agentDefaultModel: mockModel(), storeDir: dir, settingsFile: testSettingsFile(), logger: { warn() {}, error() {}, info() {} }, batchTimeoutMs: 120 })
   const a = await service.saveUpload('卡住_第1部分.pptx', Readable.from([pptxBytes]))
   const b = await service.saveUpload('卡住_第2部分.pptx', Readable.from([pptxBytes]))
   const ids = [a.file.id, b.file.id]
@@ -374,6 +377,7 @@ await test('Service: invalid type, bad magic, empty body, overflow size are reje
     llm: makeMockLlm(),
     agentDefaultModel: mockModel(),
     storeDir: dir,
+    settingsFile: testSettingsFile(),
     logger: { warn() {}, error() {}, info() {} },
     maxUploadBytes: 1024,
   })
@@ -888,6 +892,226 @@ await test('Identity: package name, panel id, patch and publish metadata are sta
   eq(patch.trim(), ['- insert:', '    - id: "dsh-ppt-review:review"', '      name: "dsh-ppt-review"'].join('\n'))
   const harness = readClientHarness('some-other-panel')
   eq(harness.definition.id, 'dsh-ppt-review')
+})
+
+await test('Store dir: saved setting wins over config and corrupt/invalid settings fall back safely', async () => {
+  const configDir = path.join(tempRoot, 'priority-config'); const savedDir = path.join(tempRoot, 'priority-saved')
+  eq(resolveStoreDir({ storeDir: configDir }, savedDir), savedDir)
+  eq(resolveStoreDir({ storeDir: configDir }, '  '), configDir)
+  eq(resolveStoreDir({ storeDir: '  ' }, 'relative/path'), DEFAULT_STORE_DIR)
+  eq(resolveStoreDir(undefined, undefined), DEFAULT_STORE_DIR)
+  const settings = testSettingsFile(); await fs.writeFile(settings, JSON.stringify({ version: 1, storeDir: savedDir }), 'utf8')
+  eq(serviceFor(configDir, makeMockLlm(), mockModel(), settings).storeDir, savedDir.replace(/\\/g, '/'))
+  const corrupt = testSettingsFile(); await fs.writeFile(corrupt, '{not json', 'utf8')
+  eq(serviceFor(configDir, makeMockLlm(), mockModel(), corrupt).storeDir, configDir.replace(/\\/g, '/'))
+  ok((await fs.stat(corrupt)).isFile(), 'corrupt settings file is kept')
+  const relative = testSettingsFile(); await fs.writeFile(relative, JSON.stringify({ version: 1, storeDir: 'relative/dir' }), 'utf8')
+  eq(serviceFor(configDir, makeMockLlm(), mockModel(), relative).storeDir, configDir.replace(/\\/g, '/'))
+})
+
+await test('Store dir: rejects bad paths and unusable targets without touching the old directory', async () => {
+  const dir = path.join(tempRoot, 'switch-bad'); const settings = testSettingsFile()
+  const service = serviceFor(dir, makeMockLlm(), mockModel(), settings)
+  const uploaded = await service.saveUpload('旧目录.pptx', Readable.from([pptxBytes]))
+  for (const bad of ['', '   ', 123, null, 'relative/dir', '~/DSH-PPT-Review']) {
+    await assertNode.rejects(() => service.switchStoreDir(bad), (error) => { rethrowCode(error, 'BAD_PATH', 400); return true })
+  }
+  eq(service.storeDir, dir.replace(/\\/g, '/'))
+  eq((await service.listCourseware()).files[0].id, uploaded.file.id)
+  const notDir = path.join(tempRoot, 'not-a-dir.txt'); await fs.writeFile(notDir, 'x', 'utf8')
+  await assertNode.rejects(() => service.switchStoreDir(notDir), (error) => { rethrowCode(error, 'STORE_NOT_DIRECTORY', 422); return true })
+  const blocker = path.join(tempRoot, 'blocker-file'); await fs.writeFile(blocker, 'x', 'utf8')
+  const impossible = path.join(blocker, 'child')
+  await assertNode.rejects(() => service.switchStoreDir(impossible), (error) => { rethrowCode(error, 'STORE_UNWRITABLE', 422); return true })
+  ok(!fsSync.existsSync(impossible), 'failed target leaves no directory behind')
+  eq(service.storeDir, dir.replace(/\\/g, '/'))
+  ok(!fsSync.existsSync(settings), 'failed switch does not persist settings')
+})
+
+await test('Store dir: switch persists atomically and a new service instance uses the saved directory', async () => {
+  const dirA = path.join(tempRoot, 'persist-a'); const dirB = path.join(tempRoot, 'persist-b'); const dirC = path.join(tempRoot, 'persist-c')
+  const settings = testSettingsFile()
+  const service = serviceFor(dirA, makeMockLlm(), mockModel(), settings)
+  const result = await service.switchStoreDir('  ' + dirB + '  ')
+  eq(result.storeDir, dirB.replace(/\\/g, '/'))
+  eq(service.storeDir, dirB.replace(/\\/g, '/'))
+  const saved = JSON.parse(await fs.readFile(settings, 'utf8'))
+  eq(saved.version, 1)
+  eq(path.resolve(saved.storeDir), path.resolve(dirB))
+  eq((await fs.readdir(path.dirname(settings))).filter(name => name.startsWith(path.basename(settings) + '.') && name.endsWith('.tmp')).length, 0, 'no temp settings file left')
+  eq((await service.listCourseware()).storeDir, dirB.replace(/\\/g, '/'))
+  eq(serviceFor(dirA, makeMockLlm(), mockModel(), settings).storeDir, dirB.replace(/\\/g, '/'))
+  ok(!fsSync.existsSync(path.join(dirB, 'settings.json')) && !fsSync.existsSync(path.join(dirB, '.dsh-ppt-review')), 'settings file is independent from store dir')
+  await service.switchStoreDir(dirC)
+  eq(JSON.parse(await fs.readFile(settings, 'utf8')).storeDir, path.resolve(dirC))
+  eq(serviceFor(dirA, makeMockLlm(), mockModel(), settings).storeDir, dirC.replace(/\\/g, '/'))
+})
+
+await test('Store dir: persistence failure rolls back and keeps the old directory', async () => {
+  const dirA = path.join(tempRoot, 'rollback-a'); const dirB = path.join(tempRoot, 'rollback-b')
+  const settings = testSettingsFile(); await fs.mkdir(settings, { recursive: true })
+  const service = serviceFor(dirA, makeMockLlm(), mockModel(), settings)
+  await assertNode.rejects(() => service.switchStoreDir(dirB), (error) => { rethrowCode(error, 'SETTINGS_SAVE_FAILED', 500); return true })
+  eq(service.storeDir, dirA.replace(/\\/g, '/'))
+  ok(!fsSync.existsSync(dirB), 'newly created target is cleaned up after rollback')
+  eq((await service.listCourseware()).storeDir, dirA.replace(/\\/g, '/'))
+})
+
+await test('Store dir: switch is rejected while upload or generation is in progress', async () => {
+  const dirA = path.join(tempRoot, 'busy-a'); const dirB = path.join(tempRoot, 'busy-b')
+  const service = serviceFor(dirA, makeMockLlm(), mockModel(), testSettingsFile())
+  let releaseUpload; const gate = new Promise(resolve => { releaseUpload = resolve })
+  async function* slowDeck() { yield pptxBytes.subarray(0, 64); await gate; yield pptxBytes.subarray(64) }
+  const uploadPending = service.saveUpload('忙上传.pptx', Readable.from(slowDeck()))
+  await new Promise(resolve => setTimeout(resolve, 20))
+  await assertNode.rejects(() => service.switchStoreDir(dirB), (error) => { rethrowCode(error, 'BUSY', 409); return true })
+  releaseUpload()
+  await uploadPending
+  eq(service.storeDir, dirA.replace(/\\/g, '/'))
+
+  const dirC = path.join(tempRoot, 'busy-c')
+  let releaseModel; const modelGate = new Promise(resolve => { releaseModel = resolve })
+  const llm = {
+    async resolveModelInfo() { return { context: { contextWindow: 64000 } } },
+    async *stream() { await modelGate; yield { type: 'text-delta', index: 0, text: '# 完成' }; yield { type: 'finish', reason: { kind: 'stop' } } },
+  }
+  const busyService = serviceFor(dirC, llm, mockModel(), testSettingsFile())
+  const deck = await busyService.saveUpload('忙生成.pptx', Readable.from([pptxBytes]))
+  await busyService.getCourseware(deck.file.id)
+  const pending = busyService.analyze(deck.file.id)
+  await new Promise(resolve => setTimeout(resolve, 20))
+  await assertNode.rejects(() => busyService.switchStoreDir(dirB), (error) => { rethrowCode(error, 'BUSY', 409); return true })
+  releaseModel()
+  await pending
+  eq(busyService.storeDir, dirC.replace(/\\/g, '/'))
+})
+
+await test('Store dir: switch updates paths, clears context cache, keeps old data and restores on switch back', async () => {
+  const dirA = path.join(tempRoot, 'cache-back-a'); const dirB = path.join(tempRoot, 'cache-back-b')
+  let resolves = 0
+  const llm = { ...makeMockLlm(), async resolveModelInfo(provider, model) { resolves += 1; return { provider, model, context: { contextWindow: 128000 } } } }
+  const service = serviceFor(dirA, llm, mockModel(), testSettingsFile())
+  const a = await service.saveUpload('回切.pptx', Readable.from([pptxBytes]))
+  await service.getCourseware(a.file.id); await service.analyze(a.file.id); await service.ask(a.file.id, '互异性是什么？')
+  eq(resolves, 1)
+  const switched = await service.switchStoreDir(dirB)
+  eq(switched.storeDir, dirB.replace(/\\/g, '/')); eq(service.storeDir, dirB.replace(/\\/g, '/'))
+  const empty = await service.listCourseware(); eq(empty.storeDir, dirB.replace(/\\/g, '/')); eq(empty.files.length, 0)
+  ok(fsSync.existsSync(path.join(dirA, '回切.pptx')) && fsSync.existsSync(path.join(dirA, '.review-assistant', a.file.id + '.json')), 'old original and notes stay in old dir')
+  ok(!fsSync.existsSync(path.join(dirB, '回切.pptx')), 'old original is not copied into new dir')
+  const b = await service.saveUpload('新目录.pptx', Readable.from([pptxBytes]))
+  ok(fsSync.existsSync(path.join(dirB, '新目录.pptx')) && !fsSync.existsSync(path.join(dirA, '新目录.pptx')), 'new upload lands only in new dir')
+  eq((await service.getCourseware(b.file.id)).storeDir, dirB.replace(/\\/g, '/')); await service.analyze(b.file.id); eq(resolves, 2, 'contextCache is cleared after switch')
+  await service.switchStoreDir(dirA)
+  const listed = await service.listCourseware(); eq(listed.files.length, 1); eq(listed.files[0].hasAnalysis, true); eq(listed.files[0].chatCount, 2)
+  const detail = await service.getCourseware(a.file.id); ok(detail.analysis.content.startsWith('# 复习提纲')); eq(detail.chat.length, 2)
+})
+
+await test('Store dir: same-name decks in A and B never cross-contaminate extraction or notes', async () => {
+  const dirA = path.join(tempRoot, 'same-a'); const dirB = path.join(tempRoot, 'same-b')
+  const service = serviceFor(dirA, makeMockLlm(), mockModel(), testSettingsFile())
+  const a = await service.saveUpload('同名.pptx', Readable.from([pptxBytes]))
+  const first = await service.getCourseware(a.file.id); eq(first.file.extraction.ok, true); const firstChars = first.file.extraction.charCount
+  await service.switchStoreDir(dirB)
+  const b = await service.saveUpload('同名.pptx', Readable.from([buildImageOnlyPptx()])); eq(b.file.id, a.file.id, 'same filename maps to the same id in both dirs')
+  const second = await service.getCourseware(b.file.id); eq(second.file.extraction.ok, false); ok(second.file.extraction.error.includes('没有从这份 PPTX 中提取到可读文字'))
+  await service.switchStoreDir(dirA)
+  const back = await service.getCourseware(a.file.id); eq(back.file.extraction.ok, true); eq(back.file.extraction.charCount, firstChars)
+})
+
+await test('HTTP: POST /store-dir enforces owner, origin, JSON limits and returns normalized dir', async () => {
+  const dirA = path.join(tempRoot, 'http-store-a'); const dirB = path.join(tempRoot, 'http-store-b')
+  const service = serviceFor(dirA, makeMockLlm(), mockModel(), testSettingsFile())
+  let route = null
+  const mockCtx = { webServer: { register(options) { route = options; return () => {} } }, logger: { error() {}, warn() {}, info() {} } }
+  const dispose = registerHttpRoutes(mockCtx, service)
+  let peer = { principal: { kind: 'owner' } }
+  const server = http.createServer((req, res) => { route.handler(req, res, peer) })
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+  const base = 'http://127.0.0.1:' + server.address().port + ROUTE_PREFIX
+  const post = (body, headers = {}) => fetch(base + '/store-dir', { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body) })
+  const err = async (promise, status, code) => { const r = await promise; eq(r.status, status); if (code) eq((await r.json()).error.code, code); return r }
+  try {
+    const res = await fetch(base + '/store-dir'); eq(res.status, 405); eq(res.headers.get('allow'), 'POST')
+    eq((await (await post({ path: dirB })).json()).storeDir, dirB.replace(/\\/g, '/')); eq(service.storeDir, dirB.replace(/\\/g, '/'))
+    eq((await (await fetch(base + '/files')).json()).storeDir, dirB.replace(/\\/g, '/'))
+    await err(post({ path: dirA }, { origin: 'http://evil.example' }), 403, 'BAD_ORIGIN')
+    await err(fetch(base + '/store-dir', { method: 'POST', headers: { 'content-type': 'text/plain' }, body: '{}' }), 415)
+    await err(fetch(base + '/store-dir', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{bad' }), 400, 'INVALID_JSON')
+    await err(post({ path: 'relative/dir' }), 400, 'BAD_PATH')
+    await err(post({ path: 'x'.repeat(70000) }), 413, 'BODY_TOO_LARGE')
+    peer = { principal: { kind: 'guest' } }; await err(post({ path: dirA }), 403, 'FORBIDDEN')
+    peer = { principal: { kind: 'owner' } }; eq((await (await fetch(base + '/files')).json()).storeDir, dirB.replace(/\\/g, '/'))
+  } finally {
+    await new Promise(resolve => { server.closeAllConnections?.(); server.close(resolve) })
+    dispose()
+  }
+})
+
+await test('Store dir: in-flight list blocks switching and keeps its directory snapshot', async () => {
+  const dirA = path.join(tempRoot, 'list-race-a'); const dirB = path.join(tempRoot, 'list-race-b')
+  const service = serviceFor(dirA, makeMockLlm(), mockModel(), testSettingsFile())
+  await fs.mkdir(dirA, { recursive: true })
+  await Promise.all(Array.from({ length: 500 }, (_, i) => fs.writeFile(path.join(dirA, `race-${String(i).padStart(3, '0')}.pptx`), pptxBytes)))
+  const listing = service.listCourseware()
+  await new Promise(resolve => setImmediate(resolve))
+  await assertNode.rejects(() => service.switchStoreDir(dirB), (error) => { rethrowCode(error, 'BUSY', 409); return true })
+  const result = await listing
+  eq(result.storeDir, dirA.replace(/\\/g, '/'))
+  eq(result.files.length, 500)
+  eq(service.storeDir, dirA.replace(/\\/g, '/'))
+  ok(!fsSync.existsSync(dirB), 'rejected switch does not create the target')
+})
+
+await test('Store dir: same-tick list and switch rejects the switch and keeps the full old listing', async () => {
+  const dirA = path.join(tempRoot, 'tick-race-a'); const dirB = path.join(tempRoot, 'tick-race-b')
+  const service = serviceFor(dirA, makeMockLlm(), mockModel(), testSettingsFile())
+  await fs.mkdir(dirA, { recursive: true })
+  await Promise.all(Array.from({ length: 500 }, (_, i) => fs.writeFile(path.join(dirA, `tick-${String(i).padStart(3, '0')}.pptx`), pptxBytes)))
+  const listing = service.listCourseware()
+  const switching = service.switchStoreDir(dirB)
+  await assertNode.rejects(() => switching, (error) => { rethrowCode(error, 'BUSY', 409); return true })
+  const result = await listing
+  eq(result.storeDir, dirA.replace(/\\/g, '/')); eq(result.files.length, 500)
+  eq(service.storeDir, dirA.replace(/\\/g, '/'))
+  ok(!fsSync.existsSync(dirB), 'rejected same-tick switch does not create the target')
+  const dirA2 = path.join(tempRoot, 'tick-race-a2'); const dirB2 = path.join(tempRoot, 'tick-race-b2')
+  await fs.mkdir(dirA2, { recursive: true }); await fs.mkdir(dirB2, { recursive: true })
+  const service2 = serviceFor(dirA2, makeMockLlm(), mockModel(), testSettingsFile())
+  await Promise.all(Array.from({ length: 500 }, (_, i) => fs.writeFile(path.join(dirA2, `tick-${String(i).padStart(3, '0')}.pptx`), pptxBytes)))
+  const listing2 = service2.listCourseware()
+  const switching2 = service2.switchStoreDir(dirB2)
+  await assertNode.rejects(() => switching2, (error) => { rethrowCode(error, 'BUSY', 409); return true })
+  const result2 = await listing2
+  eq(result2.storeDir, dirA2.replace(/\\/g, '/')); eq(result2.files.length, 500)
+  eq(service2.storeDir, dirA2.replace(/\\/g, '/'))
+  ok((await fs.readdir(dirB2)).length === 0, 'pre-existing target stays untouched and empty')
+})
+
+await test('Store dir: summarize during a switch logs only in the target directory', async () => {
+  const dirA = path.join(tempRoot, 'batch-gate-old'); const dirB = path.join(tempRoot, 'batch-gate-new')
+  const service = serviceFor(dirA, makeMockLlm(), mockModel(), testSettingsFile())
+  const switching = service.switchStoreDir(dirB)
+  const batch = service.summarize(['a'.repeat(24)])
+  await switching
+  await assertNode.rejects(() => batch, (error) => { rethrowCode(error, 'NOT_FOUND', 404); return true })
+  ok(!fsSync.existsSync(dirA), 'old directory is never created')
+  const log = await fs.readFile(path.join(dirB, '.review-assistant', 'batch-status.log'), 'utf8')
+  ok(log.includes('"event":"start"') && log.includes('"event":"error"'), 'start and error logs stay in target dir')
+})
+
+await test('Store dir: nested target rollback removes only directories created by this switch', async () => {
+  const settings = testSettingsFile(); await fs.mkdir(settings, { recursive: true })
+  const service = serviceFor(path.join(tempRoot, 'nested-origin'), makeMockLlm(), mockModel(), settings)
+  const newParent = path.join(tempRoot, 'nested-new-parent')
+  await assertNode.rejects(() => service.switchStoreDir(path.join(newParent, 'middle', 'leaf')), (error) => { rethrowCode(error, 'SETTINGS_SAVE_FAILED', 500); return true })
+  ok(!fsSync.existsSync(newParent), 'newly created ancestor chain is rolled back')
+  const existingParent = path.join(tempRoot, 'nested-existing-parent')
+  await fs.mkdir(existingParent, { recursive: true })
+  const keep = path.join(existingParent, 'keep.bin'); await fs.writeFile(keep, 'user-data', 'utf8')
+  await assertNode.rejects(() => service.switchStoreDir(path.join(existingParent, 'leaf')), (error) => { rethrowCode(error, 'SETTINGS_SAVE_FAILED', 500); return true })
+  ok(!fsSync.existsSync(path.join(existingParent, 'leaf')), 'new leaf is removed')
+  ok(fsSync.existsSync(existingParent) && fsSync.existsSync(keep), 'existing parent and user content are preserved')
 })
 
 // ---------------------------------------------------------------------------
