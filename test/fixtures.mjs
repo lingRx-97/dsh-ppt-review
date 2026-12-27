@@ -214,3 +214,12 @@ export function buildPpt() {
   stream.copy(out, 1536)
   return out
 }
+
+// Synthetic plain-text / Markdown fixtures (no real user content); GBK bytes are "复习资料：集合与映射".
+export function utf8Bom(text) { return Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from(text, 'utf8')]) }
+export function utf16Bom(text, be = false) {
+  const body = Buffer.from(text, 'utf16le'); if (be) body.swap16()
+  return Buffer.concat([Buffer.from(be ? [0xfe, 0xff] : [0xff, 0xfe]), body])
+}
+export const gbkText = Buffer.from('b8b4cfb0d7cac1cfa3babcafbacfd3ebd3b3c9e4', 'hex')
+export const invalidTextBytes = Buffer.from([0xff, 0xff, 0xc4])
