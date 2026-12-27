@@ -1,6 +1,6 @@
 {
   "meta": {
-    "title": "PPT review assistant",
+    "title": "Review Assistant",
     "description": "A local review tool in the left sidebar: upload PPT/PPTX files, keep the originals unchanged in the local store folder on this machine, and see them listed. Select a deck to extract its text, then use the current DSH default model to generate a review outline, self-test questions, and reference answers, and keep asking follow-up questions. No API key entry is needed. Extracted courseware text is sent to the currently configured model provider; image-only, scanned, or encrypted decks cannot be read as text, and very long decks are excerpted page by page. Disabling the plugin removes its entry while saved originals and notes stay on this machine."
   }
 }

@@ -15,8 +15,8 @@
   var MAX_SELECTED_FILES = 20
 
   var zh = {
-    'panel.label': 'PPT 复习助手',
-    'page.title': 'PPT 复习助手',
+    'panel.label': '复习助手',
+    'page.title': '复习助手',
     'page.subtitle': '把课件存在本机，让 DSH 助手帮你理提纲、出题、答疑。',
     'page.back': '返回对话',
     'library.title': '课件库',
@@ -88,8 +88,8 @@
   }
 
   var en = {
-    'panel.label': 'PPT review assistant',
-    'page.title': 'PPT review assistant',
+    'panel.label': 'Review Assistant',
+    'page.title': 'Review Assistant',
     'page.subtitle': 'Keep courseware on this machine and let the DSH assistant build your outline, quizzes, and answers.',
     'page.back': 'Back to conversation',
     'library.title': 'Courseware library',

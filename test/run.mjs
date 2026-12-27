@@ -755,7 +755,7 @@ await test('Client: factory format, dependency list, locale dictionaries, regist
   const en = harness.log.locale.dicts.en
   assert.deepEqual(Object.keys(zh).sort(), Object.keys(en).sort(), 'locale key sets match')
   ok(Object.keys(zh).length >= 40)
-  ok(zh['panel.label'] === 'PPT 复习助手' && en['panel.label'] === 'PPT review assistant')
+  ok(zh['panel.label'] === '复习助手' && en['panel.label'] === 'Review Assistant')
   ok(zh['library.privacy'].includes('默认模型') && zh['action.cancel'] && zh['action.cancelled'] && zh['action.reextract'])
   const main = harness.log.registered.find(item => item.options.name === 'main')
   const side = harness.log.registered.find(item => item.options.name === 'sidebar.panellist')

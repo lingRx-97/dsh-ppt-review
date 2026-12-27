@@ -1,7 +1,7 @@
 # dsh-ppt-review
 
-PPT 复习助手：DSH 本地插件，把课件/复习资料转成自测问答与复习卡。
-PPT Review Assistant: a local DSH plugin that turns courseware into review notes and self-test questions.
+复习助手：DSH 本地插件，把课件/复习资料转成自测问答与复习卡。
+Review Assistant: a local DSH plugin that turns courseware into review notes and self-test questions.
 
 > 状态：公开草稿（v0.1.0 未发布），仍待审查。 / Status: public draft (v0.1.0 unreleased), pending review.
 
@@ -17,11 +17,11 @@ PPT Review Assistant: a local DSH plugin that turns courseware into review notes
 1. 打开 DSH 的「插件」页。
 2. 点「添加插件」→「安装第三方插件」。
 3. 输入 Git 地址 `https://github.com/lingRx-97/dsh-ppt-review`（或先克隆仓库后填本地目录），安装并启用 `dsh-ppt-review`。
-4. 按提示刷新或重启 DSH，左侧栏会出现「PPT 复习助手」。
+4. 按提示刷新或重启 DSH，左侧栏会出现「复习助手」。
 
 ### 上传方式
 
-- 在左侧栏打开「PPT 复习助手」，点「上传 PPT / PPTX」，可一次选择多份。
+- 在左侧栏打开「复习助手」，点「上传 PPT / PPTX」，可一次选择多份。
 - 原文件原样保存，同名文件不覆盖。
 - 选择一份课件，点「生成复习提纲和自测题」；生成后可在「继续追问」里提问。
 - 在列表勾选多份课件，点「合并总结所选（N 份）」生成综合复习笔记。
@@ -62,11 +62,11 @@ PPT Review Assistant: a local DSH plugin that turns courseware into review notes
 1. Open DSH → Plugins.
 2. Choose Add plugin → Install third-party plugin.
 3. Enter the Git URL `https://github.com/lingRx-97/dsh-ppt-review` (or a local clone directory), then install and enable `dsh-ppt-review`.
-4. Reload or restart DSH; open PPT Review Assistant in the left sidebar.
+4. Reload or restart DSH; open Review Assistant in the left sidebar.
 
 ### Usage
 
-- Open PPT Review Assistant in the left sidebar and click Upload PPT / PPTX (multiple files allowed).
+- Open Review Assistant in the left sidebar and click Upload PPT / PPTX (multiple files allowed).
 - Originals are stored unchanged; existing files with the same name are not overwritten.
 - Select a deck → Generate review outline and self-test questions; then use Follow-up to ask questions.
 - Select multiple decks in the list → Combine selected (N) to create a combined review note.
