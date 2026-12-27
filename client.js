@@ -22,9 +22,9 @@
     'library.title': '资料库',
     'library.count': '{count} 份',
     'library.local': '原文件只保存在本机：',
-    'library.upload': '上传资料', 'library.uploading': '正在保存资料…', 'library.accept': '支持 .ppt / .pptx / .md / .markdown / .txt，原样保存，不覆盖同名文件',
+    'library.upload': '上传资料', 'library.uploading': '正在保存资料…', 'library.accept': '支持 .ppt / .pptx / .docx / .md / .markdown / .txt，原样保存，不覆盖同名文件',
     'library.refresh': '刷新列表',
-    'library.emptyTitle': '还没有资料', 'library.emptyHint': '上传一份 PPT、PPTX、Markdown 或 TXT 文件，它会出现在这里。', 'library.loading': '正在读取资料列表…',
+    'library.emptyTitle': '还没有资料', 'library.emptyHint': '上传一份 PPT、PPTX、DOCX、Markdown 或 TXT 文件，它会出现在这里。', 'library.loading': '正在读取资料列表…',
     'library.retry': '重试',
     'file.pending': '已保存，点开即可抽取文字',
     'file.extracting': '正在抽取文字…',
@@ -33,7 +33,7 @@
     'file.noText': '未能抽取文字',
     'file.analyzed': '已生成复习笔记',
     'file.chatCount': '追问 {count} 次',
-    'detail.selectTitle': '选一份资料开始复习', 'detail.selectHint': '从左边选一份资料；还没上传的话，先传一个 PPT、PPTX、Markdown 或 TXT 文件。', 'detail.extracting': '正在抽取资料文字…', 'detail.extractFailed': '这份资料的文字没能抽取出来',
+    'detail.selectTitle': '选一份资料开始复习', 'detail.selectHint': '从左边选一份资料；还没上传的话，先传一个 PPT、PPTX、DOCX、Markdown 或 TXT 文件。', 'detail.extracting': '正在抽取资料文字…', 'detail.extractFailed': '这份资料的文字没能抽取出来',
     'detail.generate': '生成复习提纲和自测题',
     'detail.regenerate': '重新生成',
     'detail.generating': 'DSH 助手正在阅读资料、整理提纲和出题…',
@@ -51,7 +51,7 @@
     'chat.sending': 'DSH 助手正在思考…',
     'chat.empty': '生成提纲后可以继续追问，回答会结合资料内容和上面的笔记。',
     'chat.requireQuestion': '先输入你想问的问题。',
-    'upload.invalidType': '只支持 .ppt、.pptx、.md、.markdown、.txt 文件。',
+    'upload.invalidType': '只支持 .ppt、.pptx、.docx、.md、.markdown、.txt 文件。',
     'error.network': '网络请求失败，请确认 DSH 正在运行后再试。',
     'error.http': '请求失败（{status}）',
     'error.unknown': '出了点问题，请重试。',
@@ -102,9 +102,9 @@
     'library.title': 'Material library',
     'library.count': '{count} items',
     'library.local': 'Originals stay only on this machine: ',
-    'library.upload': 'Upload materials', 'library.uploading': 'Saving material…', 'library.accept': 'Accepts .ppt / .pptx / .md / .markdown / .txt, kept unchanged, never overwrites a name',
+    'library.upload': 'Upload materials', 'library.uploading': 'Saving material…', 'library.accept': 'Accepts .ppt / .pptx / .docx / .md / .markdown / .txt, kept unchanged, never overwrites a name',
     'library.refresh': 'Refresh list',
-    'library.emptyTitle': 'No materials yet', 'library.emptyHint': 'Upload a PPT, PPTX, Markdown, or TXT file and it will appear here.', 'library.loading': 'Reading the material list…',
+    'library.emptyTitle': 'No materials yet', 'library.emptyHint': 'Upload a PPT, PPTX, DOCX, Markdown, or TXT file and it will appear here.', 'library.loading': 'Reading the material list…',
     'library.retry': 'Retry',
     'file.pending': 'Saved; open it to extract text',
     'file.extracting': 'Extracting text…',
@@ -113,7 +113,7 @@
     'file.noText': 'No extractable text',
     'file.analyzed': 'Review notes ready',
     'file.chatCount': '{count} follow-ups',
-    'detail.selectTitle': 'Pick a material to start reviewing', 'detail.selectHint': 'Choose a material on the left; if there is none yet, upload a PPT, PPTX, Markdown, or TXT file first.', 'detail.extracting': 'Extracting text from the material…', 'detail.extractFailed': 'Could not extract text from this material',
+    'detail.selectTitle': 'Pick a material to start reviewing', 'detail.selectHint': 'Choose a material on the left; if there is none yet, upload a PPT, PPTX, DOCX, Markdown, or TXT file first.', 'detail.extracting': 'Extracting text from the material…', 'detail.extractFailed': 'Could not extract text from this material',
     'detail.generate': 'Generate outline and self-test',
     'detail.regenerate': 'Regenerate',
     'detail.generating': 'The DSH assistant is reading the material and drafting your notes…',
@@ -131,7 +131,7 @@
     'chat.sending': 'The DSH assistant is thinking…',
     'chat.empty': 'After the notes are generated you can keep asking; answers use the material and the notes above.',
     'chat.requireQuestion': 'Type your question first.',
-    'upload.invalidType': 'Only .ppt, .pptx, .md, .markdown, and .txt files are supported.',
+    'upload.invalidType': 'Only .ppt, .pptx, .docx, .md, .markdown, and .txt files are supported.',
     'error.network': 'Network request failed. Check that DSH is running, then try again.',
     'error.http': 'Request failed ({status})',
     'error.unknown': 'Something went wrong. Please try again.',
@@ -847,7 +847,7 @@
           var file = event.target && event.target.files && event.target.files[0]
           event.target.value = ''
           if (!file) return
-          if (!/\.(ppt|pptx|md|markdown|txt)$/i.test(file.name)) {
+          if (!/\.(ppt|pptx|docx|md|markdown|txt)$/i.test(file.name)) {
             setUploadError(t('upload.invalidType'))
             return
           }
@@ -1205,7 +1205,7 @@
             h('input', {
               ref: inputRef,
               type: 'file',
-              accept: '.ppt,.pptx,.md,.markdown,.txt,application/vnd.ms-powerpoint,application/vnd.openxmlformats-officedocument.presentationml.presentation,text/markdown,text/plain',
+              accept: '.ppt,.pptx,.md,.markdown,.txt,.docx,application/vnd.ms-powerpoint,application/vnd.openxmlformats-officedocument.presentationml.presentation,text/markdown,text/plain,application/vnd.openxmlformats-officedocument.wordprocessingml.document',
               style: { display: 'none' },
               onChange: onFileChosen,
               tabIndex: -1,

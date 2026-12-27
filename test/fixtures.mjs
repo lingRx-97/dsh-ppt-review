@@ -223,3 +223,19 @@ export function utf16Bom(text, be = false) {
 }
 export const gbkText = Buffer.from('b8b4cfb0d7cac1cfa3babcafbacfd3ebd3b3c9e4', 'hex')
 export const invalidTextBytes = Buffer.from([0xff, 0xff, 0xc4])
+
+// Synthetic DOCX fixtures: OOXML ZIP with [Content_Types].xml + word/document.xml (no real user content).
+const DOCX_TYPES = '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>'
+const docxWrap = body => '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>' + body + '</w:body></w:document>'
+const DOCX_BODY = '<w:p><w:r><w:t>第一章 集合与映射</w:t></w:r></w:p>'
+  + '<w:p><w:r><w:t>集合 &amp; 映射 &#x4E2D;</w:t><w:tab/><w:t>第二段</w:t><w:br/><w:t>换行后</w:t></w:r></w:p>'
+  + '<w:tbl><w:tr><w:tc><w:p><w:r><w:t>概念</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>说明</w:t></w:r></w:p></w:tc></w:tr>'
+  + '<w:tr><w:tc><w:p><w:r><w:t>互异性</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>元素互不相同 &lt; 关键</w:t></w:r></w:p></w:tc></w:tr></w:tbl>'
+  + '<w:p><w:r><w:t>表格之后：极限</w:t></w:r></w:p>'
+export function buildDocx(body = DOCX_BODY) { return buildZip([{ name: '[Content_Types].xml', data: DOCX_TYPES, store: true }, { name: 'word/document.xml', data: docxWrap(body) }]) }
+export function buildEmptyDocx() { return buildDocx('<w:p><w:r><w:t>   </w:t></w:r></w:p>') }
+export function buildImageOnlyDocx() { return buildDocx('<w:p><w:r><w:drawing><wp:inline/></w:drawing></w:r></w:p>') }
+export function buildBrokenDocx() { return buildZip([{ name: '[Content_Types].xml', data: DOCX_TYPES, store: true }, { name: 'word/document.xml', data: '<w:document><w:body><w:p><w:t>损坏' }]) }
+export function buildMissingPartDocx() { return buildZip([{ name: '[Content_Types].xml', data: DOCX_TYPES, store: true }, { name: 'word/styles.xml', data: '<w:styles/>' }]) }
+export function buildHugeEntryDocx() { const zip = buildDocx(); const cd = zip.readUInt32LE(zip.length - 22 + 16); zip.writeUInt32LE(0x7fffffff, cd + 24); return zip }
+export function buildManyEntryDocx(n = 2001) { const entries = [{ name: '[Content_Types].xml', data: DOCX_TYPES }, { name: 'word/document.xml', data: docxWrap(DOCX_BODY) }]; for (let i = 0; i < n; i++) entries.push({ name: 'word/media/x' + i + '.bin', data: 'x' }); return buildZip(entries) }
