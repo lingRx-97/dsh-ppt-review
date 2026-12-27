@@ -21,10 +21,17 @@ PPT Review Assistant: a local DSH plugin that turns PPT, Markdown, and TXT study
 
 ### 上传方式
 
-- 在左侧栏打开「PPT 复习助手」，点「上传资料」，支持 `.ppt`、`.pptx`、`.md`、`.markdown`、`.txt`（扩展名不区分大小写），可一次选择多份。
+- 在左侧栏打开「PPT 复习助手」，点「上传资料」，支持 `.ppt`、`.pptx`、`.docx`、`.md`、`.markdown`、`.txt`（扩展名不区分大小写），可一次选择多份。
 - 原文件原样保存，同名文件不覆盖。
 - 选择一份资料，点「生成复习提纲和自测题」；生成后可在「继续追问」里提问。
 - 在列表勾选多份资料，点「合并总结所选（N 份）」生成综合复习笔记。
+
+### 支持格式
+| 格式 | 扩展名 | 抽取与展示 |
+|---|---|---|
+| PPT | `.ppt` / `.pptx` | 本地解析幻灯片与备注，显示页数与字数 |
+| Word | `.docx` | 本地解析 OOXML 正文段落与表格文字，显示字数、不伪造页数 |
+| 文本 | `.md` / `.markdown` / `.txt` | 按 UTF-8（含 BOM）/UTF-16（带 BOM）/GBK/GB18030 解码，显示字数 |
 
 ### 资料存放位置
 
@@ -40,8 +47,9 @@ PPT Review Assistant: a local DSH plugin that turns PPT, Markdown, and TXT study
 
 ### 已知限制
 
-- 不支持 `.doc`、`.docx`（后续补充）、PDF、图片和加密文档；纯图片/扫描版或加密 PPT/PPTX 无法抽取文字。
+- 不支持 `.doc`（旧版二进制）、`.docm`（含宏）、PDF、图片、加密文档和宏文档；纯图片/扫描版或加密 PPT/PPTX/DOCX 无法抽取文字。
 - Markdown/TXT 按纯文本解码，支持 UTF-8（含 BOM）、UTF-16LE/BE（带 BOM）、GBK/GB18030；编码无法识别、含非法字节或内容为空时会明确报错，不会把乱码送给模型。
+- DOCX 只抽取正文段落与表格文字，不读取页眉页脚、批注、嵌入对象和外链；加密包、损坏/截断包、旧版 `.doc` 改名和伪装后缀会被明确拒绝。
 - 超长资料会按预算节选（PPT 按页保留开头），可能不是全文。
 - 首版仅支持 DSH 插件形态；模型输出可能有误，请自行核对。
 - 取消或断连时，本次未完成的结果不会保存。
@@ -67,10 +75,17 @@ PPT Review Assistant: a local DSH plugin that turns PPT, Markdown, and TXT study
 
 ### Usage
 
-- Open PPT Review Assistant in the left sidebar and click Upload materials (multiple files allowed); `.ppt`, `.pptx`, `.md`, `.markdown`, and `.txt` are supported (case-insensitive extensions).
+- Open PPT Review Assistant in the left sidebar and click Upload materials (multiple files allowed); `.ppt`, `.pptx`, `.docx`, `.md`, `.markdown`, and `.txt` are supported (case-insensitive extensions).
 - Originals are stored unchanged; existing files with the same name are not overwritten.
 - Select a material → Generate review outline and self-test questions; then use Follow-up to ask questions.
 - Select multiple materials in the list → Combine selected (N) to create a combined review note.
+
+### Supported formats
+| Format | Extensions | Extraction & display |
+|---|---|---|
+| Slides | `.ppt` / `.pptx` | Local slide and notes parsing; shows page and character counts |
+| Word | `.docx` | Local OOXML body paragraphs and tables; shows characters, no fake page count |
+| Text | `.md` / `.markdown` / `.txt` | Decoded as UTF-8 (with BOM), UTF-16 (with BOM), or GBK/GB18030; shows characters |
 
 ### Storage
 
@@ -86,8 +101,9 @@ PPT Review Assistant: a local DSH plugin that turns PPT, Markdown, and TXT study
 
 ### Known limitations
 
-- `.doc`, `.docx` (planned), PDF, images, and encrypted documents are not supported; scanned/image-only or encrypted PPT/PPTX files cannot be text-extracted.
+- `.doc` (legacy binary), `.docm` (macro-enabled), PDF, images, encrypted documents, and macro documents are not supported; scanned/image-only or encrypted PPT/PPTX/DOCX files cannot be text-extracted.
 - Markdown/TXT are decoded as plain text: UTF-8 (with BOM), UTF-16LE/BE (with BOM), and GBK/GB18030 are supported; undecodable bytes, illegal byte sequences, or empty content fail with a clear error instead of sending garbled text to the model.
+- DOCX extracts only body paragraphs and table text (no headers/footers, comments, embedded objects, or external links); encrypted packages, broken/truncated packages, renamed legacy `.doc` files, and spoofed extensions are rejected explicitly.
 - Long materials are excerpted within the budget and may not be complete.
 - First release is DSH-plugin-only; model output can be wrong, so verify it yourself.
 - Cancelled or disconnected runs are not saved.
