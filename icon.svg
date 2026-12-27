@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="36" height="36" viewBox="0 0 36 36" fill="none">
+  <defs>
+    <linearGradient id="dshrIconBoard" x1="6" y1="6" x2="30" y2="24" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#4C9AFF"/>
+      <stop offset="1" stop-color="#2EB3A0"/>
+    </linearGradient>
+  </defs>
+  <rect x="5" y="6" width="26" height="18" rx="3.4" fill="url(#dshrIconBoard)"/>
+  <path d="M10.6 15.1L13.6 18.1L18.6 12.5" stroke="#FFFFFF" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M22 13.2H26.2M22 17.2H25" stroke="#FFFFFF" stroke-width="1.8" stroke-linecap="round" opacity="0.9"/>
+  <path d="M18 24V28.4M12.4 30.6H23.6" stroke="#5B84C4" stroke-width="1.9" stroke-linecap="round"/>
+</svg>
