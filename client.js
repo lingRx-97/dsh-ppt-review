@@ -7,9 +7,9 @@
 (function () {
   'use strict'
 
-  var PACKAGE_ID = '@dsh-local/view-d782a220-9194-4c01-be4f-13e3d9ed03a0'
+  var PACKAGE_ID = 'dsh-ppt-review'
   var NS = 'pptReview'
-  var PANEL_ID = 'dsh-ppt-review-d782a220'
+  var PANEL_ID = 'dsh-ppt-review-panel'
   var API_BASE = '/api/ppt-review-assistant'
   var CHECKED_IDS_KEY = 'pptReview.checkedIds.v1'
   var MAX_SELECTED_FILES = 20

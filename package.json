@@ -1,9 +1,18 @@
 {
-  "name": "@dsh-local/view-d782a220-9194-4c01-be4f-13e3d9ed03a0",
-  "version": "1.0.0",
+  "name": "dsh-ppt-review",
+  "version": "0.1.0",
   "private": true,
   "type": "module",
   "description": "A local PPT/PPTX review assistant in the DSH left sidebar: save courseware locally, extract its text, generate review notes and self-test questions with the configured DSH assistant, and ask follow-up questions.",
+  "license": "MIT",
+  "author": "lingRx-97",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/lingRx-97/dsh-ppt-review"
+  },
+  "engines": {
+    "node": ">=22"
+  },
   "exports": {
     ".": "./index.js",
     "./client": "./client.js",

@@ -12,7 +12,7 @@ import { fileURLToPath } from 'node:url'
 import vm from 'node:vm'
 import { buildPptx, buildImageOnlyPptx, buildPpt } from './fixtures.mjs'
 import { extractPresentation, ExtractionError } from '../lib/extract.js'
-import { createReviewService, ReviewError, DEFAULT_STORE_DIR, ROUTE_PREFIX, batchIdForIds } from '../lib/service.js'
+import { createReviewService, ReviewError, DEFAULT_STORE_DIR, ROUTE_PREFIX, batchIdForIds, resolveStoreDir } from '../lib/service.js'
 import { registerHttpRoutes } from '../lib/http.js'
 import { buildDeckExcerpt, buildAnalysisMessages, buildCombinedAnalysisMessages, buildFollowupMessages } from '../lib/prompts.js'
 
@@ -742,7 +742,7 @@ function readClientHarness(activePanelId) {
 
 await test('Client: factory format, dependency list, locale dictionaries, registrations', () => {
   const harness = readClientHarness('some-other-panel')
-  eq(harness.definition.id, '@dsh-local/view-d782a220-9194-4c01-be4f-13e3d9ed03a0')
+  eq(harness.definition.id, 'dsh-ppt-review')
   assert.deepEqual(Array.from(harness.plugin.inject), ['slots', 'layout', 'locale'])
   eq(typeof harness.plugin.apply, 'function')
   harness.plugin.apply(harness.ctx)
@@ -756,7 +756,7 @@ await test('Client: factory format, dependency list, locale dictionaries, regist
   const main = harness.log.registered.find(item => item.options.name === 'main')
   const side = harness.log.registered.find(item => item.options.name === 'sidebar.panellist')
   ok(main && side, 'both launcher and target registered')
-  eq(main.options.key, 'dsh-ppt-review-d782a220')
+  eq(main.options.key, 'dsh-ppt-review-panel')
   eq(side.options.id, main.options.key, 'launcher id equals target key')
   eq(main.options.locale, 'pptReview')
   eq(side.options.locale, 'pptReview')
@@ -772,7 +772,7 @@ await test('Client: factory format, dependency list, locale dictionaries, regist
 })
 
 await test('Client: disposal leaves only its own selected panel; unrelated selections are untouched', () => {
-  const own = readClientHarness('dsh-ppt-review-d782a220')
+  const own = readClientHarness('dsh-ppt-review-panel')
   own.plugin.apply(own.ctx)
   for (const dispose of own.log.effects.reverse()) dispose()
   assert.deepEqual(own.log.selects, [null], 'own panel reset to conversation on dispose')
@@ -800,7 +800,7 @@ await test('Client: initial page render reaches loading + empty-selection states
     if (typeof node === 'object' && node.props) return textOf(node.props.children)
     return ''
   }
-  const harness = readClientHarness('dsh-ppt-review-d782a220')
+  const harness = readClientHarness('dsh-ppt-review-panel')
   harness.plugin.apply(harness.ctx)
   const main = harness.log.registered.find(item => item.options.name === 'main')
   const tree = expand(main.component({ t: (key) => key, close: () => {} }))
@@ -822,8 +822,8 @@ await test('Client: no external network URLs, HTML injection, eval or credential
 })
 
 await test('Package: manifest, patch, exports, locale metadata, icon, docs and runtime files', async () => {
-  eq(pkg.name, '@dsh-local/view-d782a220-9194-4c01-be4f-13e3d9ed03a0')
-  eq(pkg.version, '1.0.0')
+  eq(pkg.name, 'dsh-ppt-review')
+  eq(pkg.version, '0.1.0')
   eq(pkg.private, true)
   eq(pkg.type, 'module')
   eq(pkg.dsh.bundle.patch, './cordis.patch.yml')
@@ -856,10 +856,38 @@ await test('Package: manifest, patch, exports, locale metadata, icon, docs and r
   ok(!/<script|<style|<image|foreignObject|onload=/i.test(icon))
   const readme = await fs.readFile(path.join(root, 'README.md'), 'utf8')
   ok(readme.length > 300 && readme.includes('复习资料'))
-  eq(DEFAULT_STORE_DIR, 'F:/玩玩/dsh/deepseek/复习资料')
+  eq(DEFAULT_STORE_DIR, path.join(os.homedir(), 'DSH-PPT-Review'))
   const host = await import('../index.js')
   assert.deepEqual(host.inject, ['webServer', 'llm', 'agentDefaultModel'])
   eq(typeof host.apply, 'function')
+})
+
+await test('Config: storeDir is configurable and default falls back to the user home directory', async () => {
+  eq(DEFAULT_STORE_DIR, path.join(os.homedir(), 'DSH-PPT-Review'))
+  ok(path.isAbsolute(DEFAULT_STORE_DIR), 'default store dir is absolute')
+  ok(!/^[A-Za-z]:[/\\]/.test(DEFAULT_STORE_DIR) || DEFAULT_STORE_DIR.startsWith(os.homedir()), 'default store dir is derived from homedir, not a hardcoded drive')
+  eq(resolveStoreDir({ storeDir: '  /tmp/custom-store  ' }), '/tmp/custom-store')
+  eq(resolveStoreDir({ storeDir: '   ' }), DEFAULT_STORE_DIR)
+  eq(resolveStoreDir(undefined), DEFAULT_STORE_DIR)
+  const customDir = path.join(tempRoot, 'custom-config')
+  const service = serviceFor(customDir, makeMockLlm())
+  eq(service.storeDir, customDir.replace(/\\/g, '/'))
+})
+
+await test('Identity: package name, panel id, patch and publish metadata are stable', async () => {
+  eq(pkg.name, 'dsh-ppt-review')
+  eq(pkg.version, '0.1.0')
+  eq(pkg.license, 'MIT')
+  eq(pkg.repository.url, 'https://github.com/lingRx-97/dsh-ppt-review')
+  ok(pkg.engines && typeof pkg.engines.node === 'string' && pkg.engines.node.length > 0, 'engines.node declared')
+  const code = fsSync.readFileSync(path.join(root, 'client.js'), 'utf8')
+  ok(code.includes("var PACKAGE_ID = 'dsh-ppt-review'"), 'stable PACKAGE_ID')
+  ok(code.includes("var PANEL_ID = 'dsh-ppt-review-panel'"), 'stable PANEL_ID')
+  ok(!/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i.test(code), 'no generated UUID in client')
+  const patch = await fs.readFile(path.join(root, 'cordis.patch.yml'), 'utf8')
+  eq(patch.trim(), ['- insert:', '    - id: "dsh-ppt-review:review"', '      name: "dsh-ppt-review"'].join('\n'))
+  const harness = readClientHarness('some-other-panel')
+  eq(harness.definition.id, 'dsh-ppt-review')
 })
 
 // ---------------------------------------------------------------------------
