@@ -747,7 +747,7 @@ function readClientHarness(activePanelId) {
 await test('Client: factory format, dependency list, locale dictionaries, registrations', () => {
   const harness = readClientHarness('some-other-panel')
   eq(harness.definition.id, 'dsh-ppt-review')
-  assert.deepEqual(Array.from(harness.plugin.inject), ['slots', 'layout', 'locale'])
+  assert.deepEqual(Array.from(harness.plugin.inject), ['slots', 'layout', 'locale', 'uiWorkspace'])
   eq(typeof harness.plugin.apply, 'function')
   harness.plugin.apply(harness.ctx)
   eq(harness.log.locale.ns, 'pptReview')
@@ -757,6 +757,7 @@ await test('Client: factory format, dependency list, locale dictionaries, regist
   ok(Object.keys(zh).length >= 40)
   ok(zh['panel.label'] === 'PPT 复习助手' && en['panel.label'] === 'PPT review assistant')
   ok(zh['library.privacy'].includes('默认模型') && zh['action.cancel'] && zh['action.cancelled'] && zh['action.reextract'])
+  for (const key of ['storeDir.label', 'storeDir.change', 'storeDir.editLabel', 'storeDir.placeholder', 'storeDir.note', 'storeDir.busy', 'storeDir.save', 'storeDir.saving', 'storeDir.pick', 'storeDir.requirePath', 'storeDir.errorBadPath', 'storeDir.errorBusy', 'storeDir.errorNotDir', 'storeDir.errorUnwritable', 'storeDir.errorSave', 'storeDir.errorPick', 'storeDir.switched']) ok(zh[key] && en[key], key)
   const main = harness.log.registered.find(item => item.options.name === 'main')
   const side = harness.log.registered.find(item => item.options.name === 'sidebar.panellist')
   ok(main && side, 'both launcher and target registered')
@@ -767,6 +768,7 @@ await test('Client: factory format, dependency list, locale dictionaries, regist
   eq(side.options.label(), 'panel.label')
   const injected = main.options.inject()
   eq(typeof injected.close, 'function')
+  eq(typeof injected.pickDirectory, 'function')
   injected.close()
   assert.deepEqual(harness.log.selects, [null], 'return control selects the Conversation')
   const icon = side.component({ size: 20, active: true })
@@ -1112,6 +1114,173 @@ await test('Store dir: nested target rollback removes only directories created b
   await assertNode.rejects(() => service.switchStoreDir(path.join(existingParent, 'leaf')), (error) => { rethrowCode(error, 'SETTINGS_SAVE_FAILED', 500); return true })
   ok(!fsSync.existsSync(path.join(existingParent, 'leaf')), 'new leaf is removed')
   ok(fsSync.existsSync(existingParent) && fsSync.existsSync(keep), 'existing parent and user content are preserved')
+})
+
+function mockFetch(handler) {
+  const calls = []
+  async function fetchMock(url, init) {
+    calls.push({ url, method: (init && init.method) || 'GET', body: init && init.body })
+    const result = await handler(url, init || {}); const status = result.status || 200
+    return { ok: status >= 200 && status < 300, status, json: async () => result.body !== undefined ? result.body : result }
+  }
+  fetchMock.calls = calls; return fetchMock
+}
+
+function interactiveClientHarness(fetchImpl, uiWorkspace) {
+  const code = fsSync.readFileSync(path.join(root, 'client.js'), 'utf8')
+  let definition = null; const storage = new Map(); const state = new Map(); const effects = new Map()
+  let hook = 0; let pending = []; let tree = null; let component = null; let props = null; let inPass = false; let dirty = false
+  const win = { __ModuleLoader__: { load(def) { definition = def } }, localStorage: { getItem: (k) => storage.has(k) ? storage.get(k) : null, setItem: (k, v) => storage.set(k, String(v)), removeItem: (k) => storage.delete(k) }, addEventListener() {}, removeEventListener() {} }
+  vm.runInNewContext(code, { window: win, console, fetch: fetchImpl, AbortController, setTimeout, clearTimeout }, { filename: 'client.js' })
+  function expand(node) {
+    if (node === null || node === undefined || typeof node === 'boolean') return null
+    if (Array.isArray(node)) return node.map(expand)
+    if (typeof node !== 'object') return node
+    if (typeof node.type === 'function') return expand(node.type(node.props))
+    const p = Object.assign({}, node.props); if ('children' in p) p.children = expand(p.children)
+    return { type: node.type, props: p }
+  }
+  function textOf(node) {
+    if (node === null || node === undefined) return ''
+    if (typeof node === 'string' || typeof node === 'number') return String(node)
+    if (Array.isArray(node)) return node.map(textOf).join('')
+    return typeof node === 'object' && node.props ? textOf(node.props.children) : ''
+  }
+  function walk(node, fn) { if (Array.isArray(node)) { node.forEach(n => walk(n, fn)); return } if (node && typeof node === 'object') { fn(node); if (node.props) walk(node.props.children, fn) } }
+  function render() {
+    if (inPass) return tree
+    inPass = true
+    try {
+      do {
+        dirty = false; hook = 0; pending = []; tree = expand(component(props))
+        const batch = pending; pending = []
+        for (const item of batch) { if (item.prev) item.prev(); const cleanup = item.fn(); effects.set(item.i, { deps: item.deps, cleanup: typeof cleanup === 'function' ? cleanup : null }) }
+      } while (dirty)
+    } finally { inPass = false }
+    return tree
+  }
+  function setState(i, value) { state.set(i, value); dirty = true; if (!inPass) render() }
+  const ReactStub = {
+    createElement(type, p) { const children = Array.prototype.slice.call(arguments, 2); const merged = Object.assign({}, p || {}); if (children.length === 1) merged.children = children[0]; else if (children.length > 1) merged.children = children; return { type, props: merged } },
+    Fragment: 'fragment',
+    useState(initial) { const i = hook++; if (!state.has(i)) state.set(i, typeof initial === 'function' ? initial() : initial); return [state.get(i), (v) => setState(i, typeof v === 'function' ? v(state.get(i)) : v)] },
+    useEffect(fn, deps) { const i = hook++; const prev = effects.get(i); const changed = !prev || !deps || deps.length !== prev.deps.length || deps.some((d, j) => d !== prev.deps[j]); if (changed) pending.push({ i, fn, deps, prev: prev && prev.cleanup }) },
+    useRef(initial) { const i = hook++; if (!state.has('r' + i)) state.set('r' + i, { current: initial }); return state.get('r' + i) },
+    useCallback(fn) { return fn },
+  }
+  const plugin = definition.factory((name) => { if (name === 'react') return ReactStub; throw new Error('unexpected require: ' + name) })
+  const log = { registered: [] }
+  const ctx = {
+    effect(fn) { fn(); return () => {} }, locale: { register(ns, dicts) { log.locale = dicts; return () => {} }, bind() { return (key) => key } },
+    slots: { inject(ownerKey, cb) { const result = cb(); return typeof result === 'function' ? result : () => {} }, register(options, comp) { log.registered.push({ options, component: comp }); return () => {} } },
+    layout: { panelInfo: { getSnapshot: () => ({ activePanelId: null }) }, selectPanel() {} }, uiWorkspace: uiWorkspace || { pickDirectory: () => Promise.resolve(null) }, logger: { warn() {} },
+  }
+  plugin.apply(ctx)
+  const main = log.registered.find(item => item.options.name === 'main')
+  component = main.component
+  props = { t: (key) => key, close: () => {}, pickDirectory: main.options.inject().pickDirectory }
+  render()
+  return {
+    log, storage, textOf, text: () => textOf(tree), nodes: () => { const out = []; walk(tree, n => out.push(n)); return out },
+    click: (node) => node.props.onClick({ preventDefault() {}, stopPropagation() {}, target: node }),
+    change: (node, value) => node.props.onChange({ target: { value } }),
+    flush: async () => { for (let i = 0; i < 4; i++) await new Promise(resolve => setTimeout(resolve, 0)) },
+    unmount: () => { for (const item of effects.values()) if (item.cleanup) item.cleanup() },
+  }
+}
+
+await test('Client: store folder entry shows server storeDir and opens/cancels editor with native picker', async () => {
+  const dirA = path.join(tempRoot, 'ui-a').replace(/\\/g, '/'); const dirB = path.join(tempRoot, 'ui-b').replace(/\\/g, '/')
+  const f1 = { id: 'a'.repeat(24), name: 'deck.pptx', extraction: { ok: true, slideCount: 1, charCount: 10 }, hasAnalysis: false, chatCount: 0, busy: null, size: 10, modifiedAt: '2026-01-01T00:00:00.000Z' }
+  const fetchMock = mockFetch(async (url) => {
+    if (url === '/api/ppt-review-assistant/files') return { body: { files: [f1], storeDir: dirA, uploadsInProgress: false } }
+    if (url.startsWith('/api/ppt-review-assistant/file?')) return { body: { file: f1, analysis: null, chat: [], storeDir: dirA } }
+    throw new Error('unexpected ' + url)
+  })
+  let picks = 0
+  const h = interactiveClientHarness(fetchMock, { pickDirectory: async () => { picks += 1; return dirB } })
+  await h.flush()
+  ok(h.text().includes('storeDir.label') && h.text().includes(dirA) && h.text().includes('storeDir.change'))
+  const change = () => h.nodes().find(n => n.type === 'button' && h.textOf(n) === 'storeDir.change')
+  const input = () => h.nodes().find(n => n.type === 'input' && n.props.id === 'dshr-store-dir-input')
+  ok(change() && change().props.disabled === false)
+  h.click(change()); ok(input() && input().props.value === dirA); ok(h.text().includes('storeDir.note'))
+  h.click(h.nodes().find(n => n.type === 'button' && h.textOf(n) === 'action.cancel'))
+  ok(!input() && h.text().includes(dirA), 'cancel closes editor and keeps the old folder')
+  h.click(change()); h.click(h.nodes().find(n => n.type === 'button' && h.textOf(n) === 'storeDir.pick')); await h.flush()
+  eq(picks, 1); eq(input().props.value, dirB)
+  h.unmount()
+})
+
+await test('Client: store folder rejects empty/relative input and shows 409 BUSY without changing old folder', async () => {
+  const dirA = path.join(tempRoot, 'ui-err-a').replace(/\\/g, '/'); const posts = []
+  const fetchMock = mockFetch(async (url, init) => {
+    if (url === '/api/ppt-review-assistant/files') return { body: { files: [], storeDir: dirA, uploadsInProgress: false } }
+    if (url === '/api/ppt-review-assistant/store-dir') {
+      const body = JSON.parse(init.body); posts.push(body)
+      if (body.path === 'relative/path') return { status: 400, body: { error: { code: 'BAD_PATH', message: 'bad' } } }
+      return { status: 409, body: { error: { code: 'BUSY', message: 'busy' } } }
+    }
+    throw new Error('unexpected ' + url)
+  })
+  const h = interactiveClientHarness(fetchMock)
+  await h.flush()
+  const input = () => h.nodes().find(n => n.type === 'input' && n.props.id === 'dshr-store-dir-input')
+  const save = () => h.nodes().find(n => n.type === 'button' && h.textOf(n) === 'storeDir.save')
+  h.click(h.nodes().find(n => n.type === 'button' && h.textOf(n) === 'storeDir.change'))
+  h.change(input(), '   '); h.click(save()); await h.flush(); ok(h.text().includes('storeDir.requirePath')); eq(posts.length, 0)
+  h.change(input(), 'relative/path'); h.click(save()); await h.flush(); ok(h.text().includes('storeDir.errorBadPath')); eq(posts.length, 1); eq(posts[0].path, 'relative/path')
+  h.change(input(), dirA + '-busy'); h.click(save()); await h.flush(); ok(h.text().includes('storeDir.errorBusy')); eq(posts.length, 2)
+  ok(h.text().includes(dirA) && input() && input().props.value === dirA + '-busy')
+  eq(fetchMock.calls.filter(c => c.url.endsWith('/files')).length, 1)
+  h.unmount()
+})
+
+await test('Client: saving a new store folder updates path, clears selection/checks and refreshes list', async () => {
+  const dirA = path.join(tempRoot, 'ui-save-a').replace(/\\/g, '/'); const dirB = path.join(tempRoot, 'ui-save-b').replace(/\\/g, '/')
+  const f1 = { id: 'b'.repeat(24), name: 'deck.pptx', extraction: { ok: true, slideCount: 1, charCount: 10 }, hasAnalysis: false, chatCount: 0, busy: null, size: 10, modifiedAt: '2026-01-01T00:00:00.000Z' }
+  let filesCalls = 0; const posts = []
+  const fetchMock = mockFetch(async (url, init) => {
+    if (url === '/api/ppt-review-assistant/files') { filesCalls += 1; return { body: { files: filesCalls === 1 ? [f1] : [], storeDir: filesCalls === 1 ? dirA : dirB, uploadsInProgress: false } } }
+    if (url === '/api/ppt-review-assistant/file?id=' + f1.id) return { body: { file: f1, analysis: null, chat: [], storeDir: dirA } }
+    if (url.startsWith('/api/ppt-review-assistant/batch')) return { body: { batch: null } }
+    if (url === '/api/ppt-review-assistant/store-dir') { posts.push(JSON.parse(init.body)); return { body: { storeDir: dirB } } }
+    throw new Error('unexpected ' + url)
+  })
+  const h = interactiveClientHarness(fetchMock)
+  await h.flush()
+  const check = h.nodes().find(n => n.type === 'input' && n.props.type === 'checkbox')
+  h.change(check, true); await h.flush(); eq(h.storage.get('pptReview.checkedIds.v1'), JSON.stringify([f1.id]))
+  h.click(h.nodes().find(n => n.type === 'button' && h.textOf(n) === 'storeDir.change'))
+  const input = h.nodes().find(n => n.type === 'input' && n.props.id === 'dshr-store-dir-input')
+  h.change(input, '  ' + dirB + '  '); h.click(h.nodes().find(n => n.type === 'button' && h.textOf(n) === 'storeDir.save')); await h.flush()
+  eq(posts.length, 1); eq(posts[0].path, dirB)
+  ok(h.text().includes(dirB) && h.text().includes('storeDir.switched'))
+  ok(!h.nodes().find(n => n.type === 'input' && n.props.id === 'dshr-store-dir-input'), 'editor closes')
+  ok(!h.storage.has('pptReview.checkedIds.v1'), 'localStorage checked ids cleared')
+  eq(filesCalls, 2, 'list refreshed after switch')
+  ok(!h.text().includes('deck.pptx') && h.text().includes('detail.selectTitle'), 'old list and detail cleared')
+  h.unmount()
+})
+
+await test('Client: store folder entry is disabled with a busy hint while a server task is active', async () => {
+  const dirA = path.join(tempRoot, 'ui-busy-a').replace(/\\/g, '/')
+  const f1 = { id: 'c'.repeat(24), name: 'deck.pptx', extraction: { ok: true, slideCount: 1, charCount: 10 }, hasAnalysis: false, chatCount: 0, busy: 'ask', size: 10, modifiedAt: '2026-01-01T00:00:00.000Z' }
+  const fetchMock = mockFetch(async (url) => {
+    if (url === '/api/ppt-review-assistant/files') return { body: { files: [f1], storeDir: dirA, uploadsInProgress: false } }
+    if (url.startsWith('/api/ppt-review-assistant/file?')) return { body: { file: f1, analysis: null, chat: [], storeDir: dirA, busy: 'ask' } }
+    throw new Error('unexpected ' + url)
+  })
+  const h = interactiveClientHarness(fetchMock); await h.flush()
+  const change = () => h.nodes().find(n => n.type === 'button' && h.textOf(n) === 'storeDir.change')
+  ok(change() && change().props.disabled === true && h.text().includes('storeDir.busy')); h.unmount()
+  const fetch2 = mockFetch(async (url) => {
+    if (url === '/api/ppt-review-assistant/files') return { body: { files: [], storeDir: dirA, uploadsInProgress: true } }
+    throw new Error('unexpected ' + url)
+  })
+  const h2 = interactiveClientHarness(fetch2); await h2.flush()
+  const change2 = h2.nodes().find(n => n.type === 'button' && h2.textOf(n) === 'storeDir.change')
+  ok(change2 && change2.props.disabled === true && h2.text().includes('storeDir.busy')); h2.unmount()
 })
 
 // ---------------------------------------------------------------------------

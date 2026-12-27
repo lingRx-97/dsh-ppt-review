@@ -28,9 +28,9 @@ PPT Review Assistant: a local DSH plugin that turns courseware into review notes
 
 ### 资料存放位置
 
-- 默认保存在当前用户主目录下的 `DSH-PPT-Review` 目录（如 `~/DSH-PPT-Review`）。
-- 可在插件配置项 `storeDir` 指定其他目录；旧数据不会自动删除或迁移。
-- 原始课件与 `.review-assistant/` 下的笔记、批次结果都保存在该目录。
+- 默认保存在当前用户主目录下的 `DSH-PPT-Review`（如 `~/DSH-PPT-Review`）；也可用插件配置 `storeDir` 或界面保存值覆盖，优先级：界面保存值 > `storeDir` > 默认用户目录。
+- 在资料库底部点「更改资料目录」，输入或选择本机绝对路径并保存；旧目录文件不会自动删除、移动或复制，新目录暂时看不到，切回旧目录可恢复原文件、笔记和问答。
+- 原始课件与 `.review-assistant/` 下的笔记、批次结果都保存在当前资料目录。
 
 ### 隐私声明
 
@@ -73,9 +73,9 @@ PPT Review Assistant: a local DSH plugin that turns courseware into review notes
 
 ### Storage
 
-- Default location: the `DSH-PPT-Review` folder under the current user's home directory (e.g. `~/DSH-PPT-Review`).
-- Override it with the `storeDir` plugin option; existing data is not deleted or migrated automatically.
-- Originals and notes/batch results under `.review-assistant/` stay in that folder.
+- Default location: `DSH-PPT-Review` under the current user's home directory (e.g. `~/DSH-PPT-Review`); override with the `storeDir` option or the saved UI setting (priority: saved UI setting > `storeDir` > default).
+- At the bottom of the library, click Change store folder, enter or choose an absolute local path, and save; files in the old folder are not deleted, moved, or copied automatically and can be restored by switching back.
+- Originals and notes/batch results under `.review-assistant/` stay in the current store folder.
 
 ### Privacy
 
