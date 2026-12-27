@@ -1063,6 +1063,31 @@ await test('Store dir: in-flight list blocks switching and keeps its directory s
   ok(!fsSync.existsSync(dirB), 'rejected switch does not create the target')
 })
 
+await test('Store dir: same-tick list and switch rejects the switch and keeps the full old listing', async () => {
+  const dirA = path.join(tempRoot, 'tick-race-a'); const dirB = path.join(tempRoot, 'tick-race-b')
+  const service = serviceFor(dirA, makeMockLlm(), mockModel(), testSettingsFile())
+  await fs.mkdir(dirA, { recursive: true })
+  await Promise.all(Array.from({ length: 500 }, (_, i) => fs.writeFile(path.join(dirA, `tick-${String(i).padStart(3, '0')}.pptx`), pptxBytes)))
+  const listing = service.listCourseware()
+  const switching = service.switchStoreDir(dirB)
+  await assertNode.rejects(() => switching, (error) => { rethrowCode(error, 'BUSY', 409); return true })
+  const result = await listing
+  eq(result.storeDir, dirA.replace(/\\/g, '/')); eq(result.files.length, 500)
+  eq(service.storeDir, dirA.replace(/\\/g, '/'))
+  ok(!fsSync.existsSync(dirB), 'rejected same-tick switch does not create the target')
+  const dirA2 = path.join(tempRoot, 'tick-race-a2'); const dirB2 = path.join(tempRoot, 'tick-race-b2')
+  await fs.mkdir(dirA2, { recursive: true }); await fs.mkdir(dirB2, { recursive: true })
+  const service2 = serviceFor(dirA2, makeMockLlm(), mockModel(), testSettingsFile())
+  await Promise.all(Array.from({ length: 500 }, (_, i) => fs.writeFile(path.join(dirA2, `tick-${String(i).padStart(3, '0')}.pptx`), pptxBytes)))
+  const listing2 = service2.listCourseware()
+  const switching2 = service2.switchStoreDir(dirB2)
+  await assertNode.rejects(() => switching2, (error) => { rethrowCode(error, 'BUSY', 409); return true })
+  const result2 = await listing2
+  eq(result2.storeDir, dirA2.replace(/\\/g, '/')); eq(result2.files.length, 500)
+  eq(service2.storeDir, dirA2.replace(/\\/g, '/'))
+  ok((await fs.readdir(dirB2)).length === 0, 'pre-existing target stays untouched and empty')
+})
+
 await test('Store dir: summarize during a switch logs only in the target directory', async () => {
   const dirA = path.join(tempRoot, 'batch-gate-old'); const dirB = path.join(tempRoot, 'batch-gate-new')
   const service = serviceFor(dirA, makeMockLlm(), mockModel(), testSettingsFile())
