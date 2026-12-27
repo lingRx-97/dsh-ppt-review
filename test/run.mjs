@@ -1048,6 +1048,47 @@ await test('HTTP: POST /store-dir enforces owner, origin, JSON limits and return
   }
 })
 
+await test('Store dir: in-flight list blocks switching and keeps its directory snapshot', async () => {
+  const dirA = path.join(tempRoot, 'list-race-a'); const dirB = path.join(tempRoot, 'list-race-b')
+  const service = serviceFor(dirA, makeMockLlm(), mockModel(), testSettingsFile())
+  await fs.mkdir(dirA, { recursive: true })
+  await Promise.all(Array.from({ length: 500 }, (_, i) => fs.writeFile(path.join(dirA, `race-${String(i).padStart(3, '0')}.pptx`), pptxBytes)))
+  const listing = service.listCourseware()
+  await new Promise(resolve => setImmediate(resolve))
+  await assertNode.rejects(() => service.switchStoreDir(dirB), (error) => { rethrowCode(error, 'BUSY', 409); return true })
+  const result = await listing
+  eq(result.storeDir, dirA.replace(/\\/g, '/'))
+  eq(result.files.length, 500)
+  eq(service.storeDir, dirA.replace(/\\/g, '/'))
+  ok(!fsSync.existsSync(dirB), 'rejected switch does not create the target')
+})
+
+await test('Store dir: summarize during a switch logs only in the target directory', async () => {
+  const dirA = path.join(tempRoot, 'batch-gate-old'); const dirB = path.join(tempRoot, 'batch-gate-new')
+  const service = serviceFor(dirA, makeMockLlm(), mockModel(), testSettingsFile())
+  const switching = service.switchStoreDir(dirB)
+  const batch = service.summarize(['a'.repeat(24)])
+  await switching
+  await assertNode.rejects(() => batch, (error) => { rethrowCode(error, 'NOT_FOUND', 404); return true })
+  ok(!fsSync.existsSync(dirA), 'old directory is never created')
+  const log = await fs.readFile(path.join(dirB, '.review-assistant', 'batch-status.log'), 'utf8')
+  ok(log.includes('"event":"start"') && log.includes('"event":"error"'), 'start and error logs stay in target dir')
+})
+
+await test('Store dir: nested target rollback removes only directories created by this switch', async () => {
+  const settings = testSettingsFile(); await fs.mkdir(settings, { recursive: true })
+  const service = serviceFor(path.join(tempRoot, 'nested-origin'), makeMockLlm(), mockModel(), settings)
+  const newParent = path.join(tempRoot, 'nested-new-parent')
+  await assertNode.rejects(() => service.switchStoreDir(path.join(newParent, 'middle', 'leaf')), (error) => { rethrowCode(error, 'SETTINGS_SAVE_FAILED', 500); return true })
+  ok(!fsSync.existsSync(newParent), 'newly created ancestor chain is rolled back')
+  const existingParent = path.join(tempRoot, 'nested-existing-parent')
+  await fs.mkdir(existingParent, { recursive: true })
+  const keep = path.join(existingParent, 'keep.bin'); await fs.writeFile(keep, 'user-data', 'utf8')
+  await assertNode.rejects(() => service.switchStoreDir(path.join(existingParent, 'leaf')), (error) => { rethrowCode(error, 'SETTINGS_SAVE_FAILED', 500); return true })
+  ok(!fsSync.existsSync(path.join(existingParent, 'leaf')), 'new leaf is removed')
+  ok(fsSync.existsSync(existingParent) && fsSync.existsSync(keep), 'existing parent and user content are preserved')
+})
+
 // ---------------------------------------------------------------------------
 // Summary
 // ---------------------------------------------------------------------------
