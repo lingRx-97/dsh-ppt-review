@@ -1,0 +1,49 @@
+{
+  "name": "dsh-ppt-review",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "A local PPT/PPTX review assistant in the DSH left sidebar: save courseware locally, extract its text, generate review notes and self-test questions with the configured DSH assistant, and ask follow-up questions.",
+  "license": "MIT",
+  "author": "lingRx-97",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/lingRx-97/dsh-ppt-review"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "lib",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "icon.svg",
+    "README.md"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-locale",
+        "@deepseek-ai/dsh-client-ui-layout",
+        "@deepseek-ai/dsh-client-ui-renderer",
+        "@deepseek-ai/dsh-client-ui-sidebar"
+      ]
+    }
+  },
+  "scripts": {
+    "check": "node --check index.js && node --check client.js && node test/run.mjs"
+  }
+}

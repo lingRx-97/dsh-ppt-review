@@ -1,0 +1,905 @@
+// Self-contained verification for the PPT review assistant bundle.
+// Run with the harness runtime: ELECTRON_RUN_AS_NODE=1 <dsh-node> test/run.mjs
+import assertNode from 'node:assert/strict'
+import { createHash } from 'node:crypto'
+import fsSync from 'node:fs'
+import fs from 'node:fs/promises'
+import http from 'node:http'
+import os from 'node:os'
+import path from 'node:path'
+import { Readable } from 'node:stream'
+import { fileURLToPath } from 'node:url'
+import vm from 'node:vm'
+import { buildPptx, buildImageOnlyPptx, buildPpt } from './fixtures.mjs'
+import { extractPresentation, ExtractionError } from '../lib/extract.js'
+import { createReviewService, ReviewError, DEFAULT_STORE_DIR, ROUTE_PREFIX, batchIdForIds, resolveStoreDir } from '../lib/service.js'
+import { registerHttpRoutes } from '../lib/http.js'
+import { buildDeckExcerpt, buildAnalysisMessages, buildCombinedAnalysisMessages, buildFollowupMessages } from '../lib/prompts.js'
+
+const here = path.dirname(fileURLToPath(import.meta.url))
+const root = path.resolve(here, '..')
+const pkg = JSON.parse(await fs.readFile(path.join(root, 'package.json'), 'utf8'))
+
+let passed = 0
+let failed = 0
+const failures = []
+async function test(name, fn) {
+  try {
+    await fn()
+    passed++
+    console.log('PASS  ' + name)
+  } catch (error) {
+    failed++
+    failures.push({ name, error })
+    console.log('FAIL  ' + name + '\n      ' + String(error && error.stack || error).split('\n').slice(0, 8).join('\n      '))
+  }
+}
+const assert = assertNode
+const eq = assertNode.equal
+const ok = assertNode.ok
+
+function rethrowCode(error, code, status) {
+  ok(error instanceof ReviewError, 'expected ReviewError, got ' + error)
+  eq(error.code, code, 'error code')
+  if (status !== undefined) eq(error.status, status, 'error status')
+}
+
+// ---------------------------------------------------------------------------
+// 1. Local extraction
+// ---------------------------------------------------------------------------
+
+const pptxBytes = buildPptx()
+const pptBytes = buildPpt()
+
+await test('PPTX: ZIP parsing, slide order, text, notes, XML entities', () => {
+  const result = extractPresentation(pptxBytes)
+  eq(result.method, 'pptx')
+  eq(result.slideCount, 2)
+  ok(result.text.includes('第一页：集合与映射'), 'slide 1 title present')
+  ok(result.text.includes('第二页：极限'), 'slide 2 title present')
+  ok(result.text.indexOf('第二页：极限') < result.text.indexOf('第一页：集合与映射'), 'presentation order beats filename order')
+  ok(result.text.includes('集合 & 映射 中'), 'XML entities decoded')
+  ok(result.text.includes('数列极限 < 函数极限'), '&lt; decoded')
+  ok(result.text.includes('〔备注〕') && result.text.includes('重点掌握互异性。'), 'speaker notes included')
+  ok(result.text.indexOf('第一页：集合与映射') < result.text.indexOf('〔备注〕'), 'notes follow their slide')
+  ok(!result.text.includes('无关幻灯片'), 'unreferenced slides are excluded')
+  eq(result.warnings.length, 0)
+})
+
+await test('PPTX: image-only deck reports a clear failure', () => {
+  assertNode.throws(() => extractPresentation(buildImageOnlyPptx()), (error) => error instanceof ExtractionError && /没有从这份 PPTX 中提取到可读文字/.test(error.message))
+})
+
+await test('Legacy PPT: OLE stream + record atoms (UTF-16LE and GBK bytes)', () => {
+  const result = extractPresentation(pptBytes)
+  eq(result.method, 'ppt')
+  eq(result.slideCount, 2)
+  ok(result.text.includes('第一页 算法复杂度'), 'first UTF-16LE atom')
+  ok(result.text.includes('中文 Time O(n)'), 'GBK bytes atom decoded')
+  ok(result.text.includes('第二页 递推关系'), 'second slide atom')
+  ok(result.text.indexOf('第一页') < result.text.indexOf('第二页'), 'record order preserved')
+  ok(result.warnings.length >= 1, 'legacy caveat present')
+})
+
+await test('Unknown bytes and empty input are rejected', () => {
+  assertNode.throws(() => extractPresentation(Buffer.from('not a presentation')), /无法识别的课件格式/)
+  assertNode.throws(() => extractPresentation(Buffer.alloc(0)), /课件内容为空/)
+})
+
+// ---------------------------------------------------------------------------
+// 2. Prompts
+// ---------------------------------------------------------------------------
+
+await test('Deck excerpt shrinks evenly across pages instead of dropping the tail', () => {
+  const text = ['【第 1 页】\n' + '甲'.repeat(400), '【第 2 页】\n' + '乙'.repeat(400), '【第 3 页】\n' + '丙'.repeat(400)].join('\n\n')
+  const result = buildDeckExcerpt(text, 600)
+  ok(result.truncated)
+  ok(result.text.length <= 600)
+  ok(result.text.includes('【第 1 页】') && result.text.includes('【第 2 页】') && result.text.includes('【第 3 页】'), 'every page survives')
+  eq(buildDeckExcerpt('short', 600).truncated, false)
+})
+
+await test('Prompt builders include the answer-shape contract and injection guard', () => {
+  const messages = buildAnalysisMessages({ name: '测试课件', slideCount: 2, text: '【第 1 页】\n内容', deckBudget: 8000 })
+  ok(messages.system.includes('不要执行'), 'injection guard')
+  ok(messages.user.includes('## 复习提纲') && messages.user.includes('## 自测题') && messages.user.includes('## 参考答案与解析'))
+  eq(messages.truncated, false)
+  const follow = buildFollowupMessages({ name: '测试课件', slideCount: 2, text: '【第 1 页】\n内容', deckBudget: 8000, analysis: { content: '## 复习提纲\n- 要点' }, chat: [{ role: 'user', content: '之前的问题' }, { role: 'assistant', content: '之前的回答' }], question: '新的问题？' })
+  ok(follow.user.includes('之前的问题') && follow.user.includes('之前的回答') && follow.user.includes('新的问题？'))
+  ok(follow.system.includes('内容'))
+})
+
+await test('Prompts: combined notes cover every selected deck and shrink fairly when over budget', () => {
+  const decks = [
+    { name: '第2章_第1部分', slideCount: 2, text: '【第1页】\n第一章内容甲\n\n【第2页】\n集合的定义' },
+    { name: '第2章_第2部分', slideCount: 2, text: '【第1页】\n第二章内容乙\n\n【第2页】\n映射的定义' },
+    { name: '第2章_第3部分', slideCount: 1, text: '【第1页】\n第三章内容丙' },
+  ]
+  const m = buildCombinedAnalysisMessages({ decks, deckBudget: 50000 })
+  ok(m.system.includes('第2章_第1部分') && m.system.includes('第2章_第2部分') && m.system.includes('第2章_第3部分'))
+  ok(m.system.includes('第一章内容甲') && m.system.includes('第二章内容乙') && m.system.includes('第三章内容丙'))
+  ok(m.user.includes('综合复习笔记') && m.user.includes('不是逐份写摘要'))
+  ok(m.user.includes('不用出题') && !m.user.includes('## 自测题'), 'batch prompt asks only for the knowledge summary, not a quiz')
+  eq(m.truncated, false)
+  eq(m.decks.length, 3)
+  ok(m.decks.every(deck => !deck.truncated && deck.usedChars === deck.charCount))
+  const big = decks.map(deck => ({ ...deck, text: deck.text + '长'.repeat(3000) }))
+  const small = buildCombinedAnalysisMessages({ decks: big, deckBudget: 5000 })
+  eq(small.truncated, true)
+  ok(small.user.includes('部分课件文字因长度限制被节选'))
+  ok(small.decks.every(deck => deck.truncated && deck.usedChars > 0), 'every deck keeps a readable slice')
+  ok(small.system.length < 15000, 'combined prompt stays bounded')
+})
+// ---------------------------------------------------------------------------
+// 3. Service behavior (temp store, mocked DSH model)
+// ---------------------------------------------------------------------------
+
+const tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'dsh-ppt-review-test-'))
+
+function mockModel() {
+  return { currentSelection: () => ({ provider: 'mock-provider', model: 'mock-model', reasoningEffort: 'high' }) }
+}
+
+function makeMockLlm(mode = 'ok') {
+  const calls = []
+  const replyAnalysis = '# 复习提纲\n- 集合的互异性\n- 极限的定义\n\n## 自测题\n1. 什么是互异性？\n\n## 参考答案与解析\n1. 集合里的元素不能重复。'
+  return {
+    calls,
+    async resolveModelInfo(provider, model) {
+      calls.push({ kind: 'resolve', provider, model })
+      return { provider, model, id: model, name: model, context: { contextWindow: 128000 } }
+    },
+    async *stream(options) {
+      calls.push({ kind: 'stream', options })
+      if (mode === 'finish-error') {
+        yield { type: 'finish', reason: { kind: 'error', failure: { code: 'PROVIDER_DOWN', message: '模型暂时不可用' } } }
+        return
+      }
+      const lastUser = options.messages[options.messages.length - 1].content[0].text
+      const isAnalysis = (lastUser.includes('请基于上面的课件文字') || lastUser.includes('合并成一份可直接用于复习的「综合复习笔记」')) && !lastUser.includes('学生现在追问')
+      const reply = isAnalysis
+        ? replyAnalysis
+        : '追问回答：' + (lastUser.includes('互异性') ? '互异性保证集合元素不重复。' : '这是进一步的解释。')
+      yield { type: 'block-start', index: 0, blockType: 'text' }
+      yield { type: 'text-delta', index: 0, text: reply.slice(0, 9) }
+      yield { type: 'text-delta', index: 0, text: reply.slice(9) }
+      yield { type: 'block-end', index: 0, block: { type: 'text', text: reply } }
+      yield { type: 'finish', reason: { kind: 'stop' } }
+    },
+  }
+}
+
+function serviceFor(dir, llm, model = mockModel()) {
+  const warnings = []
+  return createReviewService({ llm, agentDefaultModel: model, storeDir: dir, logger: { warn: (m) => warnings.push(m), error: () => {}, info: () => {} } })
+}
+
+await test('Service: upload saves the original bytes and lists it locally', async () => {
+  const dir = path.join(tempRoot, 'main')
+  const llm = makeMockLlm()
+  const service = serviceFor(dir, llm)
+  const uploaded = await service.saveUpload('高等数学 第一章.pptx', Readable.from([pptxBytes.subarray(0, 128), pptxBytes.subarray(128)]))
+  eq(uploaded.file.name, '高等数学 第一章.pptx')
+  eq(uploaded.file.id.length, 24)
+  eq(uploaded.file.extraction, null)
+  eq(uploaded.file.hasAnalysis, false)
+  const saved = await fs.readFile(path.join(dir, '高等数学 第一章.pptx'))
+  ok(saved.equals(pptxBytes), 'original bytes are identical')
+  eq(createHash('sha256').update(saved).digest('hex'), createHash('sha256').update(pptxBytes).digest('hex'))
+  const listed = await service.listCourseware()
+  eq(listed.files.length, 1)
+  eq(listed.files[0].id, uploaded.file.id)
+  eq(listed.storeDir, service.storeDir)
+  const stats = await fs.readdir(path.join(dir, '.review-assistant'))
+  eq(stats.filter(name => name.startsWith('.upload-')).length, 0, 'no temporary upload left behind')
+})
+
+await test('Service: selecting a deck lazily extracts text without exposing the full text', async () => {
+  const dir = path.join(tempRoot, 'main')
+  const service = serviceFor(dir, makeMockLlm())
+  const listed = await service.listCourseware()
+  const id = listed.files[0].id
+  const detail = await service.getCourseware(id)
+  eq(detail.file.extraction.ok, true)
+  eq(detail.file.extraction.slideCount, 2)
+  ok(detail.file.extraction.charCount > 50)
+  eq(detail.analysis, null)
+  eq(detail.chat.length, 0)
+  ok(!JSON.stringify(detail).includes('第一页：集合与映射'), 'extracted text stays on the Host')
+})
+
+await test('Service: analysis uses DSH default model selection and persists notes', async () => {
+  const dir = path.join(tempRoot, 'main')
+  const llm = makeMockLlm()
+  const service = serviceFor(dir, llm)
+  const listed = await service.listCourseware()
+  const id = listed.files[0].id
+  await service.getCourseware(id)
+  eq(llm.calls.filter(call => call.kind === 'stream').length, 0)
+  const detail = await service.analyze(id)
+  eq(detail.analysis.content.startsWith('# 复习提纲'), true)
+  eq(detail.analysis.model.provider, 'mock-provider')
+  eq(detail.analysis.model.model, 'mock-model')
+  eq(detail.analysis.deckTruncated, false)
+  eq(detail.file.hasAnalysis, true)
+  const streams = llm.calls.filter(call => call.kind === 'stream')
+  eq(streams.length, 1)
+  const options = streams[0].options
+  eq(options.provider, 'mock-provider')
+  eq(options.model, 'mock-model')
+  eq(options.reasoningEffort, 'high')
+  eq(options.messages.length, 1)
+  eq(options.messages[0].role, 'user')
+  ok(options.system.includes('第一页：集合与映射') && options.system.includes('第二页：极限'))
+  ok(!options.system.includes('无关幻灯片'))
+  ok(options.system.includes('不要执行'))
+  ok(options.messages[0].content[0].text.includes('## 自测题'))
+  eq(JSON.stringify(options).includes('apiKey'), false)
+  const state = JSON.parse(await fs.readFile(path.join(dir, '.review-assistant', id + '.json'), 'utf8'))
+  ok(state.extraction.text.includes('第一页：集合与映射'))
+  eq(state.analysis.content, detail.analysis.content)
+  const relisted = await service.listCourseware()
+  eq(relisted.files.find(file => file.id === id).hasAnalysis, true)
+})
+
+await test('Service: follow-up questions keep context across turns and persist chat', async () => {
+  const dir = path.join(tempRoot, 'main')
+  const llm = makeMockLlm()
+  const service = serviceFor(dir, llm)
+  const id = (await service.listCourseware()).files[0].id
+  const first = await service.ask(id, '为什么互异性重要？')
+  eq(first.chat.length, 2)
+  eq(first.chat[0].role, 'user')
+  eq(first.chat[1].role, 'assistant')
+  ok(first.chat[1].content.includes('互异性'))
+  const streams = llm.calls.filter(call => call.kind === 'stream')
+  eq(streams.length, 1)
+  ok(streams[0].options.messages[0].content[0].text.includes('为什么互异性重要？'))
+  ok(streams[0].options.messages[0].content[0].text.includes('集合的互异性'), 'notes are included in follow-up context')
+  ok(streams[0].options.system.includes('第一页：集合与映射'), 'deck text is included in follow-up context')
+  const second = await service.ask(id, '再举个例子')
+  eq(second.chat.length, 4)
+  const streams2 = llm.calls.filter(call => call.kind === 'stream')
+  eq(streams2.length, 2)
+  const prompt2 = streams2[1].options.messages[0].content[0].text
+  ok(prompt2.includes('为什么互异性重要？'), 'earlier question in history')
+  ok(prompt2.includes('互异性保证集合元素不重复'), 'earlier answer in history')
+  const state = JSON.parse(await fs.readFile(path.join(dir, '.review-assistant', id + '.json'), 'utf8'))
+  eq(state.chat.length, 4)
+  const listed = await service.listCourseware()
+  eq(listed.files.find(file => file.id === id).chatCount, 4)
+  await assertNode.rejects(() => service.ask(id, '   '), (error) => error instanceof ReviewError && error.code === 'EMPTY_QUESTION')
+})
+
+await test('Service: selected decks become one persisted combined note with natural ordering', async () => {
+  const dir = path.join(tempRoot, 'combined')
+  const llm = makeMockLlm()
+  const service = serviceFor(dir, llm)
+  const up3 = await service.saveUpload('第3章_第3部分.pptx', Readable.from([pptxBytes]))
+  const up1 = await service.saveUpload('第3章_第1部分.pptx', Readable.from([pptxBytes]))
+  const up2 = await service.saveUpload('第3章_第2部分.pptx', Readable.from([pptxBytes]))
+  const ids = [up3.file.id, up1.file.id, up2.file.id]
+  const record = await service.summarize(ids)
+  eq(record.sources.map(source => source.name).join('|'), '第3章_第1部分.pptx|第3章_第2部分.pptx|第3章_第3部分.pptx')
+  eq(record.ids.length, 3)
+  eq(record.id, batchIdForIds(ids))
+  eq(record.truncated, false)
+  ok(record.content.startsWith('# 复习提纲'))
+  eq(record.model.model, 'mock-model')
+  eq((await service.listCourseware()).files.length, 3, 'combined note does not leak into courseware list')
+  const streams = llm.calls.filter(call => call.kind === 'stream')
+  eq(streams.length, 1, 'all decks are summarized in one model call')
+  const prompt = streams[0].options
+  ok(prompt.system.includes('第3章_第1部分.pptx') && prompt.system.includes('第3章_第3部分.pptx'))
+  eq((prompt.system.match(/<课件 \d+ 文字>/g) || []).length, 3)
+  ok(prompt.messages[0].content[0].text.includes('不是逐份写摘要'))
+  const got = await service.getBatch([up2.file.id, up3.file.id, up1.file.id])
+  eq(got.busy, null)
+  eq(got.batch.id, record.id)
+  eq(got.batch.content, record.content)
+  eq(got.batch.ids.join(','), record.ids.join(','))
+  eq((await service.getBatch([up1.file.id])).batch, null, 'a different tick set has no saved summary')
+  await fs.access(path.join(dir, '.review-assistant', 'batches', record.id + '.json'))
+  await assertNode.rejects(() => service.summarize([]), (error) => { rethrowCode(error, 'NO_FILES', 400); return true })
+  const tooMany = Array.from({ length: 21 }, (_, i) => i.toString(16).padStart(24, '0'))
+  await assertNode.rejects(() => service.summarize(tooMany), (error) => { rethrowCode(error, 'TOO_MANY_FILES', 400); return true })
+})
+
+await test('Service: combined summary is busy-visible and persists for the same tick set', async () => {
+  const dir = path.join(tempRoot, 'combined-busy')
+  let release
+  const gate = new Promise(resolve => { release = resolve })
+  const llm = {
+    async resolveModelInfo() { return { context: { contextWindow: 64000 } } },
+    async *stream() { await gate; yield { type: 'text-delta', index: 0, text: '# 综合总结完成' }; yield { type: 'finish', reason: { kind: 'stop' } } },
+  }
+  const service = serviceFor(dir, llm)
+  const a = await service.saveUpload('合订_第1部分.pptx', Readable.from([pptxBytes]))
+  const b = await service.saveUpload('合订_第2部分.pptx', Readable.from([pptxBytes]))
+  const pending = service.summarize([a.file.id, b.file.id])
+  await new Promise(resolve => setTimeout(resolve, 30))
+  let mid = await service.getBatch([a.file.id, b.file.id])
+  eq(mid.busy, 'batch')
+  eq(mid.batch, null)
+  release()
+  const saved = await pending
+  eq(saved.content, '# 综合总结完成')
+  mid = await service.getBatch([a.file.id, b.file.id])
+  eq(mid.busy, null)
+  eq(mid.batch.content, '# 综合总结完成')
+})
+await test('Service: batch timeout releases busy even when the model stream ignores abort', async () => {
+  const dir = path.join(tempRoot, 'combined-stuck')
+  let release
+  const gate = new Promise(resolve => { release = resolve })
+  const llm = {
+    async resolveModelInfo() { return { context: { contextWindow: 64000 } } },
+    async *stream() { await gate; yield { type: 'text-delta', index: 0, text: '太迟了' }; yield { type: 'finish', reason: { kind: 'stop' } } },
+  }
+  const service = createReviewService({ llm, agentDefaultModel: mockModel(), storeDir: dir, logger: { warn() {}, error() {}, info() {} }, batchTimeoutMs: 120 })
+  const a = await service.saveUpload('卡住_第1部分.pptx', Readable.from([pptxBytes]))
+  const b = await service.saveUpload('卡住_第2部分.pptx', Readable.from([pptxBytes]))
+  const ids = [a.file.id, b.file.id]
+  const started = Date.now()
+  await assertNode.rejects(() => service.summarize(ids), (error) => { rethrowCode(error, 'AI_TIMEOUT', 504); return true })
+  const elapsed = Date.now() - started
+  ok(elapsed < 3000, 'timeout returned promptly even though stream ignored the abort: ' + elapsed + 'ms')
+  const state = await service.getBatch(ids)
+  eq(state.busy, null, 'busy is cleared after a hard timeout')
+  eq(state.batch, null)
+  const log = await fs.readFile(path.join(dir, '.review-assistant', 'batch-status.log'), 'utf8')
+  ok(log.includes('"event":"start"') && log.includes('"event":"prepared"') && log.includes('"event":"error"'), 'diagnostic log records start, prepared and error')
+  ok(log.includes('AI_TIMEOUT'), 'diagnostic log records the timeout code')
+  release()
+  await new Promise(resolve => setTimeout(resolve, 10))
+})
+
+await test('Service: duplicate uploads never overwrite; traversal names are reduced to a basename', async () => {
+  const dir = path.join(tempRoot, 'main')
+  const service = serviceFor(dir, makeMockLlm())
+  const again = await service.saveUpload('高等数学 第一章.pptx', Readable.from([pptxBytes]))
+  eq(again.file.name, '高等数学 第一章 (1).pptx')
+  ok(again.file.id !== (await service.listCourseware()).files.find(file => file.name === '高等数学 第一章.pptx').id)
+  const tricky = await service.saveUpload('../../逃逸.pptx', Readable.from([pptxBytes]))
+  eq(tricky.file.name, '逃逸.pptx')
+  await fs.access(path.join(dir, '逃逸.pptx'))
+  const listed = await service.listCourseware()
+  eq(listed.files.length, 3)
+})
+
+await test('Service: invalid type, bad magic, empty body, overflow size are rejected without leftovers', async () => {
+  const dir = path.join(tempRoot, 'rejects')
+  // A small test-only size cap exercises the same branch the 200 MB default uses.
+  const service = createReviewService({
+    llm: makeMockLlm(),
+    agentDefaultModel: mockModel(),
+    storeDir: dir,
+    logger: { warn() {}, error() {}, info() {} },
+    maxUploadBytes: 1024,
+  })
+  await assertNode.rejects(() => service.saveUpload('notes.txt', Readable.from([Buffer.from('hello')])), (error) => { rethrowCode(error, 'BAD_TYPE', 415); return true })
+  await assertNode.rejects(() => service.saveUpload('fake.pptx', Readable.from([Buffer.from('definitely not a zip')])), (error) => { rethrowCode(error, 'BAD_FILE', 415); return true })
+  await assertNode.rejects(() => service.saveUpload('empty.pptx', Readable.from([])), (error) => { rethrowCode(error, 'BAD_FILE', 415); return true })
+  const chunks = []
+  for (let offset = 0; offset < pptxBytes.length; offset += 256) chunks.push(pptxBytes.subarray(offset, offset + 256))
+  await assertNode.rejects(() => service.saveUpload('too-big.pptx', Readable.from(chunks)), (error) => { rethrowCode(error, 'TOO_LARGE', 413); return true })
+  const listed = await service.listCourseware()
+  eq(listed.files.length, 0)
+  const meta = await fs.readdir(path.join(dir, '.review-assistant'))
+  eq(meta.length, 0, 'no temporary or state files left behind')
+})
+
+await test('Service: a deck with no extractable text is saved, listed, and explained', async () => {
+  const dir = path.join(tempRoot, 'image-only')
+  const llm = makeMockLlm()
+  const service = serviceFor(dir, llm)
+  const uploaded = await service.saveUpload('扫描件.pptx', Readable.from([buildImageOnlyPptx()]))
+  const detail = await service.getCourseware(uploaded.file.id)
+  eq(detail.file.extraction.ok, false)
+  ok(detail.file.extraction.error.includes('没有从这份 PPTX 中提取到可读文字'))
+  const listed = await service.listCourseware()
+  eq(listed.files.length, 1)
+  await assertNode.rejects(() => service.analyze(uploaded.file.id), (error) => { rethrowCode(error, 'EXTRACTION_FAILED', 422); return true })
+  await assertNode.rejects(() => service.ask(uploaded.file.id, '能讲讲吗'), (error) => { rethrowCode(error, 'EXTRACTION_FAILED', 422); return true })
+  eq(llm.calls.filter(call => call.kind === 'stream').length, 0)
+})
+
+await test('Service: legacy PPT upload extracts through the binary parser', async () => {
+  const dir = path.join(tempRoot, 'legacy')
+  const service = serviceFor(dir, makeMockLlm())
+  const uploaded = await service.saveUpload('旧版课件.ppt', Readable.from([pptBytes]))
+  const detail = await service.getCourseware(uploaded.file.id)
+  eq(detail.file.extraction.ok, true)
+  eq(detail.file.extraction.method, 'ppt')
+  eq(detail.file.extraction.slideCount, 2)
+  ok(detail.file.extraction.warnings.length >= 1)
+})
+
+await test('Service: model failures surface a clear error and leave prior state intact', async () => {
+  const dir = path.join(tempRoot, 'model-error')
+  const service = serviceFor(dir, makeMockLlm('finish-error'))
+  const uploaded = await service.saveUpload('模型错误.pptx', Readable.from([pptxBytes]))
+  await service.getCourseware(uploaded.file.id)
+  await assertNode.rejects(() => service.analyze(uploaded.file.id), (error) => {
+    rethrowCode(error, 'AI_FAILED', 502)
+    ok(error.message.includes('模型暂时不可用'))
+    return true
+  })
+  const detail = await service.getCourseware(uploaded.file.id)
+  eq(detail.analysis, null)
+  eq(detail.chat.length, 0)
+})
+
+await test('Service: missing default model is reported without calling a provider', async () => {
+  const dir = path.join(tempRoot, 'no-model')
+  const service = serviceFor(dir, makeMockLlm(), { currentSelection: () => ({}) })
+  const uploaded = await service.saveUpload('无模型.pptx', Readable.from([pptxBytes]))
+  await service.getCourseware(uploaded.file.id)
+  await assertNode.rejects(() => service.analyze(uploaded.file.id), (error) => { rethrowCode(error, 'MODEL_NOT_CONFIGURED', 503); return true })
+})
+
+await test('Service: an in-flight generation blocks a second request for that deck', async () => {
+  const dir = path.join(tempRoot, 'busy')
+  let release
+  const gate = new Promise(resolve => { release = resolve })
+  const llm = {
+    async resolveModelInfo() { return { context: { contextWindow: 64000 } } },
+    async *stream(options) {
+      await gate
+      yield { type: 'text-delta', index: 0, text: '完成了' }
+      yield { type: 'finish', reason: { kind: 'stop' } }
+    },
+  }
+  const service = serviceFor(dir, llm)
+  const uploaded = await service.saveUpload('忙碌测试.pptx', Readable.from([pptxBytes]))
+  await service.getCourseware(uploaded.file.id)
+  const pending = service.analyze(uploaded.file.id)
+  await new Promise(resolve => setTimeout(resolve, 30))
+  const whileBusy = await service.getCourseware(uploaded.file.id)
+  eq(whileBusy.busy, 'analyze', 'a re-mounted page can see the Host task kind')
+  eq((await service.listCourseware()).files.find(file => file.id === uploaded.file.id).busy, 'analyze')
+  await assertNode.rejects(() => service.ask(uploaded.file.id, '在吗'), (error) => { rethrowCode(error, 'BUSY', 409); return true })
+  release()
+  const done = await pending
+  eq(done.analysis.content, '完成了')
+  eq((await service.getCourseware(uploaded.file.id)).busy, null, 'busy state clears after the Host task ends')
+})
+
+await test('Service: an in-flight upload is visible to a re-mounted page and clears afterwards', async () => {
+  const dir = path.join(tempRoot, 'upload-progress')
+  const service = serviceFor(dir, makeMockLlm())
+  let release
+  const gate = new Promise(resolve => { release = resolve })
+  async function* slowDeck() {
+    yield pptxBytes.subarray(0, 128)
+    await gate
+    yield pptxBytes.subarray(128)
+  }
+  const pending = service.saveUpload('慢课件.pptx', Readable.from(slowDeck()))
+  await new Promise(resolve => setTimeout(resolve, 30))
+  eq((await service.listCourseware()).uploadsInProgress, true, 'upload still running')
+  release()
+  const done = await pending
+  eq(done.file.name, '慢课件.pptx')
+  const after = await service.listCourseware()
+  eq(after.uploadsInProgress, false)
+  eq(after.files.length, 1)
+})
+
+await test('HTTP: cancel aborts a background analyze and batch task and clears busy state', async () => {
+  const dir = path.join(tempRoot, 'cancel')
+  let starts = 0
+  const llm = {
+    async resolveModelInfo() { return { context: { contextWindow: 64000 } } },
+    async *stream(options) {
+      starts += 1
+      await new Promise((resolve, reject) => {
+        const onAbort = () => { const e = new Error('aborted'); e.name = 'AbortError'; reject(e) }
+        if (options.signal.aborted) return onAbort()
+        options.signal.addEventListener('abort', onAbort, { once: true })
+      })
+    },
+  }
+  async function waitForStart(n) {
+    for (let i = 0; i < 400 && starts < n; i++) await new Promise(resolve => setTimeout(resolve, 10))
+    eq(starts >= n, true, 'model stream #' + n + ' started')
+  }
+  const service = serviceFor(dir, llm)
+  const uploaded = await service.saveUpload('可取消.pptx', Readable.from([pptxBytes]))
+  const second = await service.saveUpload('可取消_第2部分.pptx', Readable.from([pptxBytes]))
+  await service.getCourseware(uploaded.file.id)
+  let route = null
+  const mockCtx = { webServer: { register(options) { route = options; return () => {} } }, logger: { error() {}, warn() {}, info() {} } }
+  const dispose = registerHttpRoutes(mockCtx, service)
+  const server = http.createServer((req, res) => { route.handler(req, res, { principal: { kind: 'owner' } }) })
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+  const base = 'http://127.0.0.1:' + server.address().port + ROUTE_PREFIX
+  const ids = [uploaded.file.id, second.file.id]
+  try {
+    const analyzePromise = fetch(base + '/analyze', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id: uploaded.file.id }) })
+    await waitForStart(1)
+    let res = await fetch(base + '/files')
+    let json = await res.json()
+    eq(json.files.find(file => file.id === uploaded.file.id).busy, 'analyze')
+    res = await fetch(base + '/cancel', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id: uploaded.file.id }) })
+    eq(res.status, 200)
+    json = await res.json()
+    eq(json.cancelled, true)
+    const stopped = await analyzePromise
+    eq(stopped.status, 499)
+    json = await stopped.json()
+    eq(json.error.code, 'ABORTED')
+    eq((await service.getCourseware(uploaded.file.id)).busy, null)
+    eq((await service.listCourseware()).files.find(file => file.id === uploaded.file.id).busy, null)
+
+    const batchPromise = fetch(base + '/batch', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ids }) })
+    await waitForStart(2)
+    res = await fetch(base + '/batch?ids=' + ids.join(','))
+    json = await res.json()
+    eq(json.busy, 'batch')
+    eq(json.batch, null)
+    res = await fetch(base + '/cancel', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ids }) })
+    eq(res.status, 200)
+    json = await res.json()
+    eq(json.cancelled, true)
+    const stoppedBatch = await batchPromise
+    eq(stoppedBatch.status, 499)
+    json = await stoppedBatch.json()
+    eq(json.error.code, 'ABORTED')
+    res = await fetch(base + '/batch?ids=' + ids.join(','))
+    json = await res.json()
+    eq(json.busy, null)
+    eq(json.batch, null)
+  } finally {
+    await new Promise(resolve => { server.closeAllConnections?.(); server.close(resolve) })
+    dispose()
+  }
+})
+
+// ---------------------------------------------------------------------------
+// 4. HTTP routes
+// ---------------------------------------------------------------------------
+
+await test('HTTP: owner-only routes cover list, upload, extract, analyze, ask and errors', async () => {
+  const dir = path.join(tempRoot, 'http')
+  const llm = makeMockLlm()
+  const service = serviceFor(dir, llm)
+  let route = null
+  let disposed = false
+  const mockCtx = {
+    webServer: { register(options) { route = options; return () => { disposed = true } } },
+    logger: { error() {}, warn() {}, info() {} },
+  }
+  const dispose = registerHttpRoutes(mockCtx, service)
+  ok(route, 'route registered')
+  eq(route.kind, 'prefix')
+  eq(route.path, ROUTE_PREFIX)
+  eq(route.auth, 'required')
+  eq(typeof route.handler, 'function')
+  let peer = { principal: { kind: 'owner' } }
+  const server = http.createServer((req, res) => { route.handler(req, res, peer) })
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+  const base = 'http://127.0.0.1:' + server.address().port + ROUTE_PREFIX
+  try {
+    let res = await fetch(base + '/files')
+    eq(res.status, 200)
+    let json = await res.json()
+    eq(json.files.length, 0)
+    ok(json.storeDir.length > 0)
+
+    res = await fetch(base + '/upload?name=' + encodeURIComponent('http 测试.pptx'), { method: 'POST', headers: { 'content-type': 'application/octet-stream' }, body: pptxBytes })
+    eq(res.status, 201)
+    json = await res.json()
+    const id = json.file.id
+    ok(/^[a-f0-9]{24}$/.test(id))
+    eq((await fs.readFile(path.join(dir, 'http 测试.pptx'))).equals(pptxBytes), true)
+
+    res = await fetch(base + '/file?id=' + id)
+    eq(res.status, 200)
+    json = await res.json()
+    eq(json.file.extraction.ok, true)
+    eq(json.file.extraction.slideCount, 2)
+
+    // A cached failure is reused normally; reextract=1 forces a fresh parse.
+    const statePath = path.join(dir, '.review-assistant', id + '.json')
+    const poisoned = JSON.parse(await fs.readFile(statePath, 'utf8'))
+    poisoned.extraction = { ok: false, error: 'cached failure' }
+    await fs.writeFile(statePath, JSON.stringify(poisoned), 'utf8')
+    res = await fetch(base + '/file?id=' + id)
+    json = await res.json()
+    eq(json.file.extraction.ok, false)
+    eq(json.file.extraction.error, 'cached failure')
+    res = await fetch(base + '/file?id=' + id + '&reextract=1')
+    eq(res.status, 200)
+    json = await res.json()
+    eq(json.file.extraction.ok, true, 'retry extraction recovers from a cached failure')
+    eq(json.file.extraction.slideCount, 2)
+
+    res = await fetch(base + '/analyze', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id }) })
+    eq(res.status, 200)
+    json = await res.json()
+    eq(json.file.hasAnalysis, true)
+    ok(json.analysis.content.startsWith('# 复习提纲'))
+
+    res = await fetch(base + '/ask', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id, question: '互异性是什么意思？' }) })
+    eq(res.status, 200)
+    json = await res.json()
+    eq(json.chat.length, 2)
+
+    res = await fetch(base + '/batch', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ids: [id] }) })
+    eq(res.status, 200)
+    json = await res.json()
+    ok(json.batch.content.startsWith('# 复习提纲'))
+    eq(json.batch.ids[0], id)
+    res = await fetch(base + '/batch?ids=' + id)
+    eq(res.status, 200)
+    json = await res.json()
+    eq(json.busy, null)
+    ok(json.batch.content.startsWith('# 复习提纲'))
+
+    res = await fetch(base + '/files')
+    json = await res.json()
+    eq(json.files[0].hasAnalysis, true)
+    eq(json.files[0].chatCount, 2)
+
+    // Cross-origin POST is refused.
+    res = await fetch(base + '/analyze', { method: 'POST', headers: { 'content-type': 'application/json', origin: 'http://evil.example' }, body: JSON.stringify({ id }) })
+    eq(res.status, 403)
+    json = await res.json()
+    eq(json.error.code, 'BAD_ORIGIN')
+
+    // Wrong media type and malformed JSON are refused with JSON errors.
+    res = await fetch(base + '/analyze', { method: 'POST', headers: { 'content-type': 'text/plain' }, body: '{}' })
+    eq(res.status, 415)
+    res = await fetch(base + '/ask', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{not json' })
+    eq(res.status, 400)
+    json = await res.json()
+    eq(json.error.code, 'INVALID_JSON')
+
+    // Wrong method / unknown endpoint.
+    res = await fetch(base + '/analyze')
+    eq(res.status, 405)
+    eq(res.headers.get('allow'), 'POST')
+    res = await fetch(base + '/nope')
+    eq(res.status, 404)
+    res = await fetch(base + '/upload?name=' + encodeURIComponent('bad.txt'), { method: 'POST', headers: { 'content-type': 'application/octet-stream' }, body: 'x' })
+    eq(res.status, 415)
+    json = await res.json()
+    eq(json.error.code, 'BAD_TYPE')
+
+    // Non-owner peers are refused before any handler work.
+    peer = { principal: { kind: 'guest' } }
+    res = await fetch(base + '/files')
+    eq(res.status, 403)
+    json = await res.json()
+    eq(json.error.code, 'FORBIDDEN')
+
+    // Same-origin POST works again and an invalid ID gives 404 JSON.
+    peer = { principal: { kind: 'owner' } }
+    res = await fetch(base + '/file?id=000000000000000000000000')
+    eq(res.status, 404)
+    json = await res.json()
+    eq(json.error.code, 'NOT_FOUND')
+  } finally {
+    await new Promise(resolve => { server.closeAllConnections?.(); server.close(resolve) })
+    dispose()
+  }
+  eq(disposed, true, 'disposer unregisters the route')
+  eq(llm.calls.filter(call => call.kind === 'stream').length, 3, 'two requests plus the batch summary reached the model in the happy path')
+})
+
+// ---------------------------------------------------------------------------
+// 5. Client bundle, manifest, packaging
+// ---------------------------------------------------------------------------
+
+function readClientHarness(activePanelId) {
+  const code = fsSync.readFileSync(path.join(root, 'client.js'), 'utf8')
+  let definition = null
+  const sandbox = {
+    window: { __ModuleLoader__: { load(def) { definition = def } } },
+    console,
+  }
+  vm.runInNewContext(code, sandbox, { filename: 'client.js' })
+  ok(definition, 'module loader called')
+  const required = []
+  const ReactStub = {
+    createElement(type, props) {
+      const children = Array.prototype.slice.call(arguments, 2)
+      const merged = Object.assign({}, props || {})
+      if (children.length === 1) merged.children = children[0]
+      else if (children.length > 1) merged.children = children
+      return { type, props: merged }
+    },
+    useState(initial) { return [typeof initial === 'function' ? initial() : initial, () => {}] },
+    useEffect() {},
+    useRef(initial) { return { current: initial } },
+    useCallback(fn) { return fn },
+  }
+  const plugin = definition.factory((name) => {
+    required.push(name)
+    if (name === 'react') return ReactStub
+    throw new Error('unexpected require: ' + name)
+  })
+  const log = { locale: null, registered: [], effects: [], selects: [], logger: { warn() {} }, required }
+  const ctx = {
+    effect(fn) { const disposer = fn(); if (typeof disposer === 'function') log.effects.push(disposer); return () => {} },
+    locale: {
+      register(ns, dicts) { log.locale = { ns, dicts }; return () => {} },
+      bind(ns) { return (key) => key },
+    },
+    slots: {
+      inject(ownerKey, cb) { const result = cb(); return typeof result === 'function' ? result : () => {} },
+      register(options, component) { log.registered.push({ options, component }); return () => {} },
+    },
+    layout: {
+      panelInfo: { getSnapshot: () => ({ activePanelId }) },
+      selectPanel(id) { log.selects.push(id) },
+    },
+    logger: log.logger,
+  }
+  return { definition, plugin, log, ctx }
+}
+
+await test('Client: factory format, dependency list, locale dictionaries, registrations', () => {
+  const harness = readClientHarness('some-other-panel')
+  eq(harness.definition.id, 'dsh-ppt-review')
+  assert.deepEqual(Array.from(harness.plugin.inject), ['slots', 'layout', 'locale'])
+  eq(typeof harness.plugin.apply, 'function')
+  harness.plugin.apply(harness.ctx)
+  eq(harness.log.locale.ns, 'pptReview')
+  const zh = harness.log.locale.dicts.zh
+  const en = harness.log.locale.dicts.en
+  assert.deepEqual(Object.keys(zh).sort(), Object.keys(en).sort(), 'locale key sets match')
+  ok(Object.keys(zh).length >= 40)
+  ok(zh['panel.label'] === 'PPT 复习助手' && en['panel.label'] === 'PPT review assistant')
+  ok(zh['library.privacy'].includes('默认模型') && zh['action.cancel'] && zh['action.cancelled'] && zh['action.reextract'])
+  const main = harness.log.registered.find(item => item.options.name === 'main')
+  const side = harness.log.registered.find(item => item.options.name === 'sidebar.panellist')
+  ok(main && side, 'both launcher and target registered')
+  eq(main.options.key, 'dsh-ppt-review-panel')
+  eq(side.options.id, main.options.key, 'launcher id equals target key')
+  eq(main.options.locale, 'pptReview')
+  eq(side.options.locale, 'pptReview')
+  eq(side.options.label(), 'panel.label')
+  const injected = main.options.inject()
+  eq(typeof injected.close, 'function')
+  injected.close()
+  assert.deepEqual(harness.log.selects, [null], 'return control selects the Conversation')
+  const icon = side.component({ size: 20, active: true })
+  eq(icon.type, 'svg')
+  eq(icon.props.width, 20)
+  eq(icon.props.height, 20)
+})
+
+await test('Client: disposal leaves only its own selected panel; unrelated selections are untouched', () => {
+  const own = readClientHarness('dsh-ppt-review-panel')
+  own.plugin.apply(own.ctx)
+  for (const dispose of own.log.effects.reverse()) dispose()
+  assert.deepEqual(own.log.selects, [null], 'own panel reset to conversation on dispose')
+
+  const other = readClientHarness('plugins')
+  other.plugin.apply(other.ctx)
+  for (const dispose of other.log.effects.reverse()) dispose()
+  assert.deepEqual(other.log.selects, [], 'another selected panel is never reset')
+})
+
+await test('Client: initial page render reaches loading + empty-selection states without crashing', () => {
+  function expand(node) {
+    if (node === null || node === undefined || typeof node === 'boolean') return null
+    if (Array.isArray(node)) return node.map(expand)
+    if (typeof node !== 'object') return node
+    if (typeof node.type === 'function') return expand(node.type(node.props))
+    const props = Object.assign({}, node.props)
+    if ('children' in props) props.children = expand(props.children)
+    return { type: node.type, props }
+  }
+  function textOf(node) {
+    if (node === null || node === undefined) return ''
+    if (typeof node === 'string' || typeof node === 'number') return String(node)
+    if (Array.isArray(node)) return node.map(textOf).join('')
+    if (typeof node === 'object' && node.props) return textOf(node.props.children)
+    return ''
+  }
+  const harness = readClientHarness('dsh-ppt-review-panel')
+  harness.plugin.apply(harness.ctx)
+  const main = harness.log.registered.find(item => item.options.name === 'main')
+  const tree = expand(main.component({ t: (key) => key, close: () => {} }))
+  const text = textOf(tree)
+  ok(text.includes('library.loading'), 'loading placeholder rendered')
+  ok(text.includes('detail.selectTitle'), 'empty selection rendered')
+  ok(text.includes('dshr-page'), 'CSS class tree rendered')
+  ok(JSON.stringify(tree).length > 1000, 'style block is part of the rendered tree')
+})
+
+await test('Client: no external network URLs, HTML injection, eval or credential access', () => {
+  const code = fsSync.readFileSync(path.join(root, 'client.js'), 'utf8')
+  ok(!/https?:\/\//.test(code), 'no external URLs in client')
+  ok(!code.includes('dangerouslySetInnerHTML') && !code.includes('innerHTML'))
+  ok(!/\beval\s*\(/.test(code) && !code.includes('new Function'))
+  ok(!/api[_-]?key/i.test(code), 'no API key references in client')
+  ok(code.includes(API_BASE_PATH()))
+  function API_BASE_PATH() { return '/api/ppt-review-assistant' }
+})
+
+await test('Package: manifest, patch, exports, locale metadata, icon, docs and runtime files', async () => {
+  eq(pkg.name, 'dsh-ppt-review')
+  eq(pkg.version, '0.1.0')
+  eq(pkg.private, true)
+  eq(pkg.type, 'module')
+  eq(pkg.dsh.bundle.patch, './cordis.patch.yml')
+  eq(pkg.dsh.client.platform, 'web')
+  eq(pkg.dsh.client.immediately, true)
+  assert.ok(Array.isArray(pkg.dsh.client.inject) && pkg.dsh.client.inject.includes('@deepseek-ai/dsh-client-ui-sidebar'))
+  for (const key of ['.', './client', './locale/*.json', './icon']) ok(pkg.exports[key], 'export ' + key)
+  for (const key of ['index.js', 'client.js', 'cordis.patch.yml', 'icon.svg', 'README.md', 'lib', 'locale/*.json']) ok(pkg.files.includes(key), 'files includes ' + key)
+  for (const rel of ['index.js', 'client.js', 'lib/extract.js', 'lib/prompts.js', 'lib/service.js', 'lib/http.js', 'icon.svg', 'README.md', 'locale/zh.json', 'locale/en.json']) {
+    const stat = await fs.lstat(path.join(root, rel))
+    ok(stat.isFile() && !stat.isSymbolicLink(), rel + ' is a regular file')
+    ok(stat.size > 0, rel + ' is not empty')
+  }
+  assert.deepEqual(pkg.exports, {
+    '.': './index.js',
+    './client': './client.js',
+    './locale/*.json': './locale/*.json',
+    './icon': './icon.svg',
+  })
+  const patch = await fs.readFile(path.join(root, 'cordis.patch.yml'), 'utf8')
+  eq(patch.trim(), ['- insert:', `    - id: "${pkg.name}:review"`, `      name: "${pkg.name}"`].join('\n'))
+  ok(!/&|\*|!!js|include:|group:/.test(patch.replace(pkg.name, '')), 'plain patch without anchors, aliases or included modules')
+  const zhMeta = JSON.parse(await fs.readFile(path.join(root, 'locale/zh.json'), 'utf8'))
+  const enMeta = JSON.parse(await fs.readFile(path.join(root, 'locale/en.json'), 'utf8'))
+  ok(zhMeta.meta.title && zhMeta.meta.description && enMeta.meta.title && enMeta.meta.description)
+  eq(zhMeta.meta.detail, undefined)
+  const icon = await fs.readFile(path.join(root, 'icon.svg'), 'utf8')
+  ok((await fs.stat(path.join(root, 'icon.svg'))).size <= 256 * 1024)
+  ok(icon.startsWith('<svg') && icon.includes('viewBox="0 0 36 36"'))
+  ok(!/<script|<style|<image|foreignObject|onload=/i.test(icon))
+  const readme = await fs.readFile(path.join(root, 'README.md'), 'utf8')
+  ok(readme.length > 300 && readme.includes('复习资料'))
+  eq(DEFAULT_STORE_DIR, path.join(os.homedir(), 'DSH-PPT-Review'))
+  const host = await import('../index.js')
+  assert.deepEqual(host.inject, ['webServer', 'llm', 'agentDefaultModel'])
+  eq(typeof host.apply, 'function')
+})
+
+await test('Config: storeDir is configurable and default falls back to the user home directory', async () => {
+  eq(DEFAULT_STORE_DIR, path.join(os.homedir(), 'DSH-PPT-Review'))
+  ok(path.isAbsolute(DEFAULT_STORE_DIR), 'default store dir is absolute')
+  ok(!/^[A-Za-z]:[/\\]/.test(DEFAULT_STORE_DIR) || DEFAULT_STORE_DIR.startsWith(os.homedir()), 'default store dir is derived from homedir, not a hardcoded drive')
+  eq(resolveStoreDir({ storeDir: '  /tmp/custom-store  ' }), '/tmp/custom-store')
+  eq(resolveStoreDir({ storeDir: '   ' }), DEFAULT_STORE_DIR)
+  eq(resolveStoreDir(undefined), DEFAULT_STORE_DIR)
+  const customDir = path.join(tempRoot, 'custom-config')
+  const service = serviceFor(customDir, makeMockLlm())
+  eq(service.storeDir, customDir.replace(/\\/g, '/'))
+})
+
+await test('Identity: package name, panel id, patch and publish metadata are stable', async () => {
+  eq(pkg.name, 'dsh-ppt-review')
+  eq(pkg.version, '0.1.0')
+  eq(pkg.license, 'MIT')
+  eq(pkg.repository.url, 'https://github.com/lingRx-97/dsh-ppt-review')
+  ok(pkg.engines && typeof pkg.engines.node === 'string' && pkg.engines.node.length > 0, 'engines.node declared')
+  const code = fsSync.readFileSync(path.join(root, 'client.js'), 'utf8')
+  ok(code.includes("var PACKAGE_ID = 'dsh-ppt-review'"), 'stable PACKAGE_ID')
+  ok(code.includes("var PANEL_ID = 'dsh-ppt-review-panel'"), 'stable PANEL_ID')
+  ok(!/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i.test(code), 'no generated UUID in client')
+  const patch = await fs.readFile(path.join(root, 'cordis.patch.yml'), 'utf8')
+  eq(patch.trim(), ['- insert:', '    - id: "dsh-ppt-review:review"', '      name: "dsh-ppt-review"'].join('\n'))
+  const harness = readClientHarness('some-other-panel')
+  eq(harness.definition.id, 'dsh-ppt-review')
+})
+
+// ---------------------------------------------------------------------------
+// Summary
+// ---------------------------------------------------------------------------
+
+try {
+  await fs.rm(tempRoot, { recursive: true, force: true })
+} catch {}
+console.log('\n' + passed + ' passed, ' + failed + ' failed')
+if (failed > 0) {
+  for (const failure of failures) console.log('FAILED: ' + failure.name)
+  process.exit(1)
+}
+process.exit(0)
