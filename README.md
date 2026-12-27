@@ -1,18 +1,96 @@
 # dsh-ppt-review
 
 PPT 复习助手：DSH 本地插件，把课件/复习资料转成自测问答与复习卡。
+PPT Review Assistant: a local DSH plugin that turns courseware into review notes and self-test questions.
 
-## 状态
+> 状态：公开草稿（v0.1.0 未发布），仍待审查。 / Status: public draft (v0.1.0 unreleased), pending review.
 
-公开准备中。当前仓库正在整理 P0 可移植性与发布底座，完整安装、使用与隐私说明将在后续版本补充。
+## 中文
 
-## 功能概览
+### DSH 前提
 
-- 上传 PPT / PPTX 课件，原文件原样保存在本机资料目录，不覆盖同名文件。
-- 选择一份课件后抽取文字，使用 DSH 当前默认模型生成复习提纲、自测题与参考答案。
-- 支持就单份课件继续追问，也支持勾选多份课件合并生成综合复习笔记。
-- 原文件与笔记只保存在本机；生成或追问时，选中的课件文字与问题会发送给当前配置的模型提供方。
+- 需要可加载本地插件的 DeepSeek Harness（DSH），并在 DSH 中配置好可用的默认模型。
+- 插件复用 DSH 当前默认模型，不需要在插件内填写 API Key。
 
-## 许可
+### 安装
 
-MIT License，详见 LICENSE。
+1. 打开 DSH 的「插件」页。
+2. 点「添加插件」→「安装第三方插件」。
+3. 输入 Git 地址 `https://github.com/lingRx-97/dsh-ppt-review`（或先克隆仓库后填本地目录），安装并启用 `dsh-ppt-review`。
+4. 按提示刷新或重启 DSH，左侧栏会出现「PPT 复习助手」。
+
+### 上传方式
+
+- 在左侧栏打开「PPT 复习助手」，点「上传 PPT / PPTX」，可一次选择多份。
+- 原文件原样保存，同名文件不覆盖。
+- 选择一份课件，点「生成复习提纲和自测题」；生成后可在「继续追问」里提问。
+- 在列表勾选多份课件，点「合并总结所选（N 份）」生成综合复习笔记。
+
+### 资料存放位置
+
+- 默认保存在当前用户主目录下的 `DSH-PPT-Review` 目录（如 `~/DSH-PPT-Review`）。
+- 可在插件配置项 `storeDir` 指定其他目录；旧数据不会自动删除或迁移。
+- 原始课件与 `.review-assistant/` 下的笔记、批次结果都保存在该目录。
+
+### 隐私声明
+
+- 原文件、抽取文字、生成的笔记与问答记录只保存在本机资料目录。
+- 生成复习笔记、合并总结或继续追问时，选中的课件抽取文字和你的问题会发送给 DSH 当前默认模型提供方。
+- 插件不收集遥测，不向其他服务上传文件。
+
+### 已知限制
+
+- 纯图片/扫描版或加密 PPT/PPTX 无法抽取文字。
+- 超长课件会按页节选，可能不是全文。
+- 首版仅支持 DSH 插件形态；模型输出可能有误，请自行核对。
+- 取消或断连时，本次未完成的结果不会保存。
+
+### 许可与仓库
+
+- MIT License，详见 `LICENSE`。
+- 仓库：https://github.com/lingRx-97/dsh-ppt-review
+
+## English
+
+### Prerequisites
+
+- DeepSeek Harness (DSH) with local plugin support, plus a working default model configured in DSH.
+- The plugin reuses DSH's current default model and does not ask for an API key.
+
+### Install
+
+1. Open DSH → Plugins.
+2. Choose Add plugin → Install third-party plugin.
+3. Enter the Git URL `https://github.com/lingRx-97/dsh-ppt-review` (or a local clone directory), then install and enable `dsh-ppt-review`.
+4. Reload or restart DSH; open PPT Review Assistant in the left sidebar.
+
+### Usage
+
+- Open PPT Review Assistant in the left sidebar and click Upload PPT / PPTX (multiple files allowed).
+- Originals are stored unchanged; existing files with the same name are not overwritten.
+- Select a deck → Generate review outline and self-test questions; then use Follow-up to ask questions.
+- Select multiple decks in the list → Combine selected (N) to create a combined review note.
+
+### Storage
+
+- Default location: the `DSH-PPT-Review` folder under the current user's home directory (e.g. `~/DSH-PPT-Review`).
+- Override it with the `storeDir` plugin option; existing data is not deleted or migrated automatically.
+- Originals and notes/batch results under `.review-assistant/` stay in that folder.
+
+### Privacy
+
+- Originals, extracted text, notes, and Q&A records stay in the local store.
+- Extracted text from selected decks and your questions are sent to the currently configured default DSH model provider when generating, combining, or asking.
+- No telemetry; no uploads to other services.
+
+### Known limitations
+
+- Scanned/image-only or encrypted PPT/PPTX files cannot be text-extracted.
+- Long decks are truncated page by page and may not be complete.
+- First release is DSH-plugin-only; model output can be wrong, so verify it yourself.
+- Cancelled or disconnected runs are not saved.
+
+### License & repository
+
+- MIT License — see `LICENSE`.
+- Repository: https://github.com/lingRx-97/dsh-ppt-review
