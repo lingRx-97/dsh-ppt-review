@@ -70,6 +70,23 @@
     'upload.cancelled': '上传已取消，没有保存文件。',
     'confirm.unload': '还有任务在进行。刷新或关闭页面会取消它，本次结果不会保存。',
     'library.privacy': '原文件和笔记只存本机；生成或追问时，选中的课件文字和你的问题会发给 DSH 当前默认模型提供方。',
+    'storeDir.label': '当前资料目录',
+    'storeDir.change': '更改资料目录',
+    'storeDir.editLabel': '新的资料目录（绝对路径）',
+    'storeDir.placeholder': '输入本机绝对路径，例如 D:\\DSH-PPT-Review',
+    'storeDir.note': '旧目录的文件不会自动删除、移动或复制，仍留在旧路径；新目录暂时看不到它们，切回旧目录后可恢复原文件、笔记和问答。',
+    'storeDir.busy': '有任务正在进行，请等待完成后再更改资料目录。',
+    'storeDir.save': '保存',
+    'storeDir.saving': '正在切换…',
+    'storeDir.pick': '选择目录…',
+    'storeDir.requirePath': '请输入资料目录的绝对路径。',
+    'storeDir.errorBadPath': '请输入资料目录的绝对路径（不支持相对路径或 ~）。',
+    'storeDir.errorBusy': '请等当前任务结束后再切换资料目录。',
+    'storeDir.errorNotDir': '目标路径不是文件夹，请选择其他目录。',
+    'storeDir.errorUnwritable': '目标目录不可创建或不可写，请检查权限或换一个路径。',
+    'storeDir.errorSave': '保存资料目录设置失败，已保留原目录。',
+    'storeDir.errorPick': '无法打开系统目录选择器，请直接输入绝对路径。',
+    'storeDir.switched': '资料目录已切换。旧目录的文件不会自动删除或移动；切回旧目录可恢复原文件、笔记和问答。',
     'file.analyzing': '正在生成复习笔记…',
     'file.asking': '正在回答追问…',
     'detail.busyHint': '离开这页也没关系，任务会在后台继续；回来后会自动更新。',
@@ -143,6 +160,23 @@
     'upload.cancelled': 'Upload cancelled; no file was saved.',
     'confirm.unload': 'A task is still running. Refreshing or closing this page will cancel it and discard this result.',
     'library.privacy': 'Originals and notes stay on this machine. When generating or asking, the selected deck text and your question are sent to the provider behind the DSH default model.',
+    'storeDir.label': 'Current store folder',
+    'storeDir.change': 'Change store folder',
+    'storeDir.editLabel': 'New store folder (absolute path)',
+    'storeDir.placeholder': 'Enter an absolute path, e.g. /Users/you/DSH-PPT-Review',
+    'storeDir.note': 'Files in the old folder are not deleted, moved, or copied automatically; they stay in the old path. The new folder will not show them until you switch back, which restores the originals, notes, and Q&A.',
+    'storeDir.busy': 'A task is in progress. Wait for it to finish before changing the store folder.',
+    'storeDir.save': 'Save',
+    'storeDir.saving': 'Switching…',
+    'storeDir.pick': 'Choose folder…',
+    'storeDir.requirePath': 'Enter an absolute path for the store folder.',
+    'storeDir.errorBadPath': 'Enter an absolute path (relative paths and ~ are not supported).',
+    'storeDir.errorBusy': 'Please wait for the current task to finish before switching the store folder.',
+    'storeDir.errorNotDir': 'The target path is not a folder; choose another folder.',
+    'storeDir.errorUnwritable': 'The target folder cannot be created or written; check permissions or choose another path.',
+    'storeDir.errorSave': 'Failed to save the store folder setting; the previous folder is still active.',
+    'storeDir.errorPick': 'Could not open the system folder picker; enter an absolute path instead.',
+    'storeDir.switched': 'Store folder switched. Files in the old folder are not deleted or moved automatically; switch back to restore the originals, notes, and Q&A.',
     'file.analyzing': 'Generating review notes…',
     'file.asking': 'Answering a follow-up…',
     'detail.busyHint': 'You can leave this page; the task continues on the Host, and this page updates when you come back.',
@@ -186,7 +220,7 @@
     '.dshr-btn:disabled { opacity:.55; cursor:default; }',
     '.dshr-btnPrimary { color:var(--dsw-alias-brand-primary); border-color:var(--dsw-alias-brand-primary); }',
     '.dshr-iconBtn { width:36px; min-height:36px; height:36px; padding:0; flex:none; color:var(--dsw-alias-label-secondary); }',
-    '.dshr-page button:focus-visible, .dshr-page textarea:focus-visible { outline:2px solid var(--dsw-alias-brand-primary); outline-offset:2px; }',
+    '.dshr-page button:focus-visible, .dshr-page textarea:focus-visible, .dshr-page input:focus-visible { outline:2px solid var(--dsw-alias-brand-primary); outline-offset:2px; }',
     '.dshr-progressWrap { display:flex; flex-direction:column; gap:7px; padding:0 14px 12px; font-size:12px; color:var(--dsw-alias-label-secondary); }',
     '.dshr-progressBar { position:relative; overflow:hidden; height:4px; border-radius:999px; background:var(--dsw-alias-bg-layer-2); }',
     '.dshr-progressFill { position:absolute; top:0; bottom:0; width:36%; border-radius:inherit; background:var(--dsw-alias-brand-primary); animation:dshr-slide 1.25s ease-in-out infinite; }',
@@ -205,6 +239,13 @@
     '.dshr-localLabel { font-size:11.5px; color:var(--dsw-alias-label-tertiary); line-height:1.4; }',
     '.dshr-path { font-size:11.5px; color:var(--dsw-alias-label-secondary); overflow-wrap:anywhere; word-break:break-all; font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; }',
     '.dshr-privacy { font-size:11.5px; line-height:1.55; color:var(--dsw-alias-label-tertiary); overflow-wrap:anywhere; }',
+    '.dshr-storeHead { display:flex; align-items:center; justify-content:space-between; gap:8px; } .dshr-linkBtn:disabled { opacity:.55; cursor:default; }',
+    '.dshr-storeBusy { font-size:11.5px; line-height:1.5; color:var(--dsw-alias-state-warn-primary); overflow-wrap:anywhere; }',
+    '.dshr-storeNotice { font-size:11.5px; line-height:1.5; color:var(--dsw-alias-label-secondary); overflow-wrap:anywhere; }',
+    '.dshr-storeEditor { display:flex; flex-direction:column; gap:8px; padding-top:6px; border-top:1px dashed var(--dsw-alias-border-l1); margin-top:2px; }',
+    '.dshr-input { width:100%; min-height:34px; padding:6px 10px; border-radius:9px; border:1px solid var(--dsw-alias-border-l2); background:var(--dsw-alias-bg-base); color:var(--dsw-alias-label-primary); font:inherit; font-size:12.5px; line-height:1.4; }',
+    '.dshr-storeActions { display:flex; gap:8px; flex-wrap:wrap; } .dshr-storeActions .dshr-btn { min-height:30px; padding:0 10px; font-size:12px; }',
+    '.dshr-storeNote { margin:0; font-size:11px; line-height:1.55; color:var(--dsw-alias-label-tertiary); overflow-wrap:anywhere; }',
     '.dshr-generatingRow { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }',
     '.dshr-extractActions { margin-top:10px; display:flex; gap:8px; flex-wrap:wrap; }',
     '.dshr-fileItem { display:flex; align-items:flex-start; gap:2px; }',
@@ -525,6 +566,7 @@
       function ReviewPage(props) {
         var t = props.t
         var close = props.close
+        var pickDirectory = props.pickDirectory
         var filesState = useState([])
         var files = filesState[0]
         var setFiles = filesState[1]
@@ -605,6 +647,12 @@
         var batchNonceState = useState(0)
         var batchNonce = batchNonceState[0]
         var setBatchNonce = batchNonceState[1]
+        var storeDirEditingState = useState(false); var storeDirEditing = storeDirEditingState[0]; var setStoreDirEditing = storeDirEditingState[1]
+        var storeDirDraftState = useState(''); var storeDirDraft = storeDirDraftState[0]; var setStoreDirDraft = storeDirDraftState[1]
+        var storeDirErrorState = useState(''); var storeDirError = storeDirErrorState[0]; var setStoreDirError = storeDirErrorState[1]
+        var storeDirNoticeState = useState(''); var storeDirNotice = storeDirNoticeState[0]; var setStoreDirNotice = storeDirNoticeState[1]
+        var storeDirSavingState = useState(false); var storeDirSaving = storeDirSavingState[0]; var setStoreDirSaving = storeDirSavingState[1]
+        var storeDirPickingState = useState(false); var storeDirPicking = storeDirPickingState[0]; var setStoreDirPicking = storeDirPickingState[1]
 
         var selectedRef = useRef(null)
         selectedRef.current = selectedId
@@ -624,6 +672,8 @@
 
         var uploadActive = uploading || serverUploading
         var busy = uploadActive || generating || asking || batchRunning
+        var anyFileBusy = files.some(function (file) { return file.busy === 'analyze' || file.busy === 'ask' })
+        var dirBusy = busy || listLoading || detailLoading || anyFileBusy
 
         var refreshList = useCallback(function (preferId) {
           if (listCtrlRef.current) listCtrlRef.current.abort()
@@ -707,7 +757,10 @@
         }, [busy, t])
 
         useEffect(function () {
-          try { window.localStorage.setItem(CHECKED_IDS_KEY, JSON.stringify(checkedIds)) } catch (error) {}
+          try {
+            if (checkedIds.length === 0) window.localStorage.removeItem(CHECKED_IDS_KEY)
+            else window.localStorage.setItem(CHECKED_IDS_KEY, JSON.stringify(checkedIds))
+          } catch (error) {}
         }, [checkedIds])
 
         // Restore the saved summary (and/or live task state) for this exact tick set.
@@ -772,6 +825,7 @@
           request('/file?id=' + encodeURIComponent(selectedId) + (forceReextract ? '&reextract=1' : ''), { signal: ctrl.signal }).then(function (data) {
             if (ctrl.signal.aborted) return
             setDetail(data)
+            if (data && typeof data.storeDir === 'string') setStoreDir(data.storeDir)
             setDetailLoading(false)
             if (data && data.file) {
               var updated = data.file
@@ -1009,6 +1063,31 @@
           setCheckedIds(files.map(function (file) { return file.id }))
         }
 
+        function openStoreDirEditor() { if (dirBusy || storeDirSaving || storeDirPicking) return; setStoreDirDraft(storeDir); setStoreDirError(''); setStoreDirNotice(''); setStoreDirEditing(true) }
+        function cancelStoreDirEdit() { if (!storeDirSaving) { setStoreDirEditing(false); setStoreDirError(''); setStoreDirDraft('') } }
+        function pickStoreDir() {
+          if (dirBusy || storeDirSaving || storeDirPicking) return
+          if (typeof pickDirectory !== 'function') { setStoreDirError(t('storeDir.errorPick')); return }
+          setStoreDirError(''); setStoreDirPicking(true)
+          Promise.resolve().then(function () { return pickDirectory() }).then(function (selected) { if (typeof selected === 'string' && selected.trim() !== '') setStoreDirDraft(selected) }).catch(function () { setStoreDirError(t('storeDir.errorPick')) }).finally(function () { setStoreDirPicking(false) })
+        }
+        function storeDirFailure(error) {
+          var map = { BAD_PATH: 'storeDir.errorBadPath', BUSY: 'storeDir.errorBusy', STORE_NOT_DIRECTORY: 'storeDir.errorNotDir', STORE_UNWRITABLE: 'storeDir.errorUnwritable', SETTINGS_SAVE_FAILED: 'storeDir.errorSave' }
+          return error && map[error.code] ? t(map[error.code]) : errorMessage(error, t)
+        }
+        function saveStoreDir() {
+          if (dirBusy || storeDirSaving || storeDirPicking) return
+          var next = storeDirDraft.trim(); if (next === '') { setStoreDirError(t('storeDir.requirePath')); return }
+          setStoreDirError(''); setStoreDirSaving(true)
+          request('/store-dir', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ path: next }) }).then(function (data) {
+            if (data && typeof data.storeDir === 'string') setStoreDir(data.storeDir)
+            setStoreDirEditing(false); setStoreDirDraft(''); setStoreDirNotice(t('storeDir.switched'))
+            setSelectedId(null); setDetail(null); setDetailLoading(false); setDetailError(''); setCheckedIds([]); setBatch(null); setBatchError('')
+            try { window.localStorage.removeItem(CHECKED_IDS_KEY) } catch (error) {}
+            refreshList(null)
+          }).catch(function (error) { setStoreDirError(storeDirFailure(error)) }).finally(function () { setStoreDirSaving(false) })
+        }
+
         function generateBatch() {
           if (checkedIds.length === 0 || busy) return
           var ids = checkedIds.slice()
@@ -1163,8 +1242,21 @@
               h('button', { type: 'button', className: 'dshr-linkBtn', onClick: function () { refreshList(selectedId) }, disabled: busy }, t('library.retry'))) : null,
             fileListContent,
             h('div', { className: 'dshr-libFoot' },
-              h('span', { className: 'dshr-localLabel' }, t('library.local')),
+              h('div', { className: 'dshr-storeHead' },
+                h('span', { className: 'dshr-localLabel' }, t('storeDir.label')),
+                h('button', { type: 'button', className: 'dshr-linkBtn', onClick: openStoreDirEditor, disabled: dirBusy || storeDirEditing || storeDirSaving || storeDirPicking, title: dirBusy ? t('storeDir.busy') : t('storeDir.change') }, t('storeDir.change'))),
               h('code', { className: 'dshr-path', title: storeDir }, storeDir || '…'),
+              dirBusy ? h('div', { className: 'dshr-storeBusy' }, t('storeDir.busy')) : null,
+              storeDirNotice ? h('div', { className: 'dshr-storeNotice', role: 'status' }, storeDirNotice) : null,
+              storeDirEditing ? h('div', { className: 'dshr-storeEditor' },
+                h('label', { className: 'dshr-localLabel', htmlFor: 'dshr-store-dir-input' }, t('storeDir.editLabel')),
+                h('input', { id: 'dshr-store-dir-input', className: 'dshr-input', type: 'text', value: storeDirDraft, placeholder: t('storeDir.placeholder'), disabled: storeDirSaving || storeDirPicking, spellCheck: false, autoComplete: 'off', onChange: function (event) { setStoreDirDraft(event.target.value) }, onKeyDown: function (event) { if (event.key === 'Enter') { event.preventDefault(); saveStoreDir() } } }),
+                h('div', { className: 'dshr-storeActions' },
+                  h('button', { type: 'button', className: 'dshr-btn', onClick: pickStoreDir, disabled: dirBusy || storeDirSaving || storeDirPicking }, t('storeDir.pick')),
+                  h('button', { type: 'button', className: 'dshr-btn dshr-btnPrimary', onClick: saveStoreDir, disabled: dirBusy || storeDirSaving || storeDirPicking }, storeDirSaving ? t('storeDir.saving') : t('storeDir.save')),
+                  h('button', { type: 'button', className: 'dshr-btn', onClick: cancelStoreDirEdit, disabled: storeDirSaving }, t('action.cancel'))),
+                h('p', { className: 'dshr-storeNote' }, t('storeDir.note')),
+                storeDirError ? h('div', { className: 'dshr-error', role: 'alert' }, storeDirError) : null) : null,
               h('div', { className: 'dshr-privacy' }, t('library.privacy')))))
 
         var detailContent
@@ -1335,7 +1427,7 @@
       }
 
       return {
-        inject: ['slots', 'layout', 'locale'],
+        inject: ['slots', 'layout', 'locale', 'uiWorkspace'],
         apply: function (ctx) {
           ctx.effect(function () { return ctx.locale.register(NS, { zh: zh, en: en }) }, 'ppt-review-assistant: dictionaries')
           var t = ctx.locale.bind(NS)
@@ -1349,6 +1441,9 @@
                 return {
                   close: function () {
                     try { ctx.layout.selectPanel(null) } catch (error) { ctx.logger && ctx.logger.warn && ctx.logger.warn(error) }
+                  },
+                  pickDirectory: function () {
+                    return ctx.uiWorkspace && typeof ctx.uiWorkspace.pickDirectory === 'function' ? ctx.uiWorkspace.pickDirectory() : Promise.reject(new Error('DIRECTORY_PICKER_UNAVAILABLE'))
                   },
                 }
               },
