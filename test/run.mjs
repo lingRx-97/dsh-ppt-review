@@ -10,7 +10,7 @@ import path from 'node:path'
 import { Readable } from 'node:stream'
 import { fileURLToPath } from 'node:url'
 import vm from 'node:vm'
-import { buildPptx, buildImageOnlyPptx, buildPpt, utf8Bom, utf16Bom, gbkText, invalidTextBytes, buildDocx, buildEmptyDocx, buildImageOnlyDocx, buildBrokenDocx, buildMissingPartDocx, buildHugeEntryDocx, buildManyEntryDocx } from './fixtures.mjs'
+import { buildPptx, buildImageOnlyPptx, buildPpt, utf8Bom, utf16Bom, gbkText, invalidTextBytes, buildDocx, DOCX_TYPES, buildEmptyDocx, buildImageOnlyDocx, buildBrokenDocx, buildMissingPartDocx, buildHugeEntryDocx, buildManyEntryDocx } from './fixtures.mjs'
 import { extractPresentation, extractText, extractDocx, ExtractionError } from '../lib/extract.js'
 import { FORMATS, SUPPORTED_EXTENSIONS, ACCEPT_ATTR, formatForName, isSupportedName, unsupportedTypeMessage } from '../lib/formats.js'
 import { createReviewService, ReviewError, DEFAULT_STORE_DIR, ROUTE_PREFIX, batchIdForIds, resolveStoreDir } from '../lib/service.js'
@@ -1429,6 +1429,19 @@ await test('Client: DOCX shows char count without pages and is accepted by the f
   const fetchMock = mockFetch(async (url) => { if (url === '/api/ppt-review-assistant/files') return { body: { files: [doc], storeDir: '/tmp/store', uploadsInProgress: false } }; if (url.startsWith('/api/ppt-review-assistant/file?')) return { body: { file: doc, analysis: null, chat: [], storeDir: '/tmp/store' } }; if (url.startsWith('/api/ppt-review-assistant/upload?name=')) { uploads.push(decodeURIComponent(url.split('name=')[1])); return { status: 201, body: { file: doc, storeDir: '/tmp/store' } } }; throw new Error('unexpected ' + url) })
   const h = interactiveClientHarness(fetchMock); await h.flush(); eq(h.textOf(h.nodes().find(n => n.props && n.props.className === 'dshr-fileMeta')), 'file.metaNoSlides'); eq(h.nodes().find(n => n.type === 'input' && n.props.type === 'file').props.accept, ACCEPT_ATTR)
   const fileInput = () => h.nodes().find(n => n.type === 'input' && n.props.type === 'file'); fileInput().props.onChange({ target: { files: [{ name: '讲义.DOCX', text: 'x' }], value: 'x' } }); await h.flush(); eq(uploads.length, 1); eq(uploads[0], '讲义.DOCX'); h.unmount()
+})
+await test('DOCX: renamed .docm, missing Override and vbaProject packages are rejected', () => {
+  assertNode.throws(() => extractDocx(buildDocx(undefined, DOCX_TYPES.replace('wordprocessingml.document.main+xml', 'ms-word.document.macroEnabled.main+xml'))), /主文档类型不是 Word 文档，或为启用宏的 \.docm/)
+  assertNode.throws(() => extractDocx(buildDocx(undefined, DOCX_TYPES, [{ name: 'word/vbaProject.bin', data: 'synthetic' }])), /主文档类型不是 Word 文档，或为启用宏的 \.docm/)
+  assertNode.throws(() => extractDocx(buildDocx(undefined, '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"/>')), /主文档类型不是 Word 文档，或为启用宏的 \.docm/)
+})
+await test('DOCX: nested tables keep outer cell text and document order', () => {
+  const body = '<w:tbl><w:tr><w:tc><w:p><w:r><w:t>外层A</w:t></w:r></w:p><w:tbl><w:tr><w:tc><w:p><w:r><w:t>内层B</w:t></w:r></w:p></w:tc></w:tr></w:tbl><w:p><w:r><w:t>外层C</w:t></w:r></w:p></w:tc></w:tr></w:tbl><w:p><w:r><w:t>表后D</w:t></w:r></w:p>'
+  eq(extractDocx(buildDocx(body)).text, '外层A 内层B 外层C\n\n表后D')
+})
+await test('DOCX: XML requires exactly one document root and ignores comments', () => {
+  assertNode.throws(() => extractDocx(buildDocx('</w:body></w:document><x/><w:document><w:body>')), /XML 损坏或格式不正确/)
+  eq(extractDocx(buildDocx('<!-- <w:document><x/> --><w:p><w:r><w:t>注释不干扰</w:t></w:r></w:p>')).text, '注释不干扰')
 })
 // ---------------------------------------------------------------------------
 // Summary

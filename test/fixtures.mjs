@@ -225,14 +225,14 @@ export const gbkText = Buffer.from('b8b4cfb0d7cac1cfa3babcafbacfd3ebd3b3c9e4', '
 export const invalidTextBytes = Buffer.from([0xff, 0xff, 0xc4])
 
 // Synthetic DOCX fixtures: OOXML ZIP with [Content_Types].xml + word/document.xml (no real user content).
-const DOCX_TYPES = '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>'
+export const DOCX_TYPES = '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>'
 const docxWrap = body => '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>' + body + '</w:body></w:document>'
 const DOCX_BODY = '<w:p><w:r><w:t>第一章 集合与映射</w:t></w:r></w:p>'
   + '<w:p><w:r><w:t>集合 &amp; 映射 &#x4E2D;</w:t><w:tab/><w:t>第二段</w:t><w:br/><w:t>换行后</w:t></w:r></w:p>'
   + '<w:tbl><w:tr><w:tc><w:p><w:r><w:t>概念</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>说明</w:t></w:r></w:p></w:tc></w:tr>'
   + '<w:tr><w:tc><w:p><w:r><w:t>互异性</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>元素互不相同 &lt; 关键</w:t></w:r></w:p></w:tc></w:tr></w:tbl>'
   + '<w:p><w:r><w:t>表格之后：极限</w:t></w:r></w:p>'
-export function buildDocx(body = DOCX_BODY) { return buildZip([{ name: '[Content_Types].xml', data: DOCX_TYPES, store: true }, { name: 'word/document.xml', data: docxWrap(body) }]) }
+export function buildDocx(body = DOCX_BODY, types = DOCX_TYPES, extra = []) { return buildZip([{ name: '[Content_Types].xml', data: types, store: true }, { name: 'word/document.xml', data: docxWrap(body) }, ...extra]) }
 export function buildEmptyDocx() { return buildDocx('<w:p><w:r><w:t>   </w:t></w:r></w:p>') }
 export function buildImageOnlyDocx() { return buildDocx('<w:p><w:r><w:drawing><wp:inline/></w:drawing></w:r></w:p>') }
 export function buildBrokenDocx() { return buildZip([{ name: '[Content_Types].xml', data: DOCX_TYPES, store: true }, { name: 'word/document.xml', data: '<w:document><w:body><w:p><w:t>损坏' }]) }

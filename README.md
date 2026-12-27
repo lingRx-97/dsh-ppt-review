@@ -1,7 +1,7 @@
 # dsh-ppt-review
 
-PPT 复习助手：DSH 本地插件，把 PPT、Word（.docx）、Markdown、TXT 等复习资料转成自测问答与复习卡。
-PPT Review Assistant: a local DSH plugin that turns PPT, Word (.docx), Markdown, and TXT study materials into review notes and self-test questions.
+PPT 复习助手：DSH 本地插件，把 PPT、Markdown、TXT 等复习资料转成自测问答与复习卡。
+PPT Review Assistant: a local DSH plugin that turns PPT, Markdown, and TXT study materials into review notes and self-test questions.
 
 > 状态：公开草稿（v0.1.0 未发布），仍待审查。 / Status: public draft (v0.1.0 unreleased), pending review.
 
@@ -27,14 +27,11 @@ PPT Review Assistant: a local DSH plugin that turns PPT, Word (.docx), Markdown,
 - 在列表勾选多份资料，点「合并总结所选（N 份）」生成综合复习笔记。
 
 ### 支持格式
-
 | 格式 | 扩展名 | 抽取与展示 |
 |---|---|---|
 | PPT | `.ppt` / `.pptx` | 本地解析幻灯片与备注，显示页数与字数 |
 | Word | `.docx` | 本地解析 OOXML 正文段落与表格文字，显示字数、不伪造页数 |
 | 文本 | `.md` / `.markdown` / `.txt` | 按 UTF-8（含 BOM）/UTF-16（带 BOM）/GBK/GB18030 解码，显示字数 |
-
-不支持 `.doc`（旧版二进制）、`.docm`（含宏）、PDF、图片、加密文档和宏文档。
 
 ### 资料存放位置
 
@@ -84,14 +81,11 @@ PPT Review Assistant: a local DSH plugin that turns PPT, Word (.docx), Markdown,
 - Select multiple materials in the list → Combine selected (N) to create a combined review note.
 
 ### Supported formats
-
 | Format | Extensions | Extraction & display |
 |---|---|---|
 | Slides | `.ppt` / `.pptx` | Local slide and notes parsing; shows page and character counts |
 | Word | `.docx` | Local OOXML body paragraphs and tables; shows characters, no fake page count |
 | Text | `.md` / `.markdown` / `.txt` | Decoded as UTF-8 (with BOM), UTF-16 (with BOM), or GBK/GB18030; shows characters |
-
-`.doc` (legacy binary), `.docm` (macro-enabled), PDF, images, encrypted documents, and macro documents are not supported.
 
 ### Storage
 
