@@ -1,7 +1,7 @@
 # dsh-ppt-review
 
-PPT 复习助手：DSH 本地插件，把课件/复习资料转成自测问答与复习卡。
-PPT Review Assistant: a local DSH plugin that turns courseware into review notes and self-test questions.
+PPT 复习助手：DSH 本地插件，把 PPT、Markdown、TXT 等复习资料转成自测问答与复习卡。
+PPT Review Assistant: a local DSH plugin that turns PPT, Markdown, and TXT study materials into review notes and self-test questions.
 
 > 状态：公开草稿（v0.1.0 未发布），仍待审查。 / Status: public draft (v0.1.0 unreleased), pending review.
 
@@ -23,14 +23,14 @@ PPT Review Assistant: a local DSH plugin that turns courseware into review notes
 
 - 在左侧栏打开「PPT 复习助手」，点「上传资料」，支持 `.ppt`、`.pptx`、`.md`、`.markdown`、`.txt`（扩展名不区分大小写），可一次选择多份。
 - 原文件原样保存，同名文件不覆盖。
-- 选择一份课件，点「生成复习提纲和自测题」；生成后可在「继续追问」里提问。
-- 在列表勾选多份课件，点「合并总结所选（N 份）」生成综合复习笔记。
+- 选择一份资料，点「生成复习提纲和自测题」；生成后可在「继续追问」里提问。
+- 在列表勾选多份资料，点「合并总结所选（N 份）」生成综合复习笔记。
 
 ### 资料存放位置
 
 - 默认保存在当前用户主目录下的 `DSH-PPT-Review`（如 `~/DSH-PPT-Review`）；也可用插件配置 `storeDir` 或界面保存值覆盖，优先级：界面保存值 > `storeDir` > 默认用户目录。
 - 在资料库底部点「更改资料目录」，输入或选择本机绝对路径并保存；旧目录文件不会自动删除、移动或复制，新目录暂时看不到，切回旧目录可恢复原文件、笔记和问答。
-- 原始课件与 `.review-assistant/` 下的笔记、批次结果都保存在当前资料目录。
+- 原始资料与 `.review-assistant/` 下的笔记、批次结果都保存在当前资料目录。
 
 ### 隐私声明
 
@@ -69,8 +69,8 @@ PPT Review Assistant: a local DSH plugin that turns courseware into review notes
 
 - Open PPT Review Assistant in the left sidebar and click Upload materials (multiple files allowed); `.ppt`, `.pptx`, `.md`, `.markdown`, and `.txt` are supported (case-insensitive extensions).
 - Originals are stored unchanged; existing files with the same name are not overwritten.
-- Select a deck → Generate review outline and self-test questions; then use Follow-up to ask questions.
-- Select multiple decks in the list → Combine selected (N) to create a combined review note.
+- Select a material → Generate review outline and self-test questions; then use Follow-up to ask questions.
+- Select multiple materials in the list → Combine selected (N) to create a combined review note.
 
 ### Storage
 
@@ -88,7 +88,7 @@ PPT Review Assistant: a local DSH plugin that turns courseware into review notes
 
 - `.doc`, `.docx` (planned), PDF, images, and encrypted documents are not supported; scanned/image-only or encrypted PPT/PPTX files cannot be text-extracted.
 - Markdown/TXT are decoded as plain text: UTF-8 (with BOM), UTF-16LE/BE (with BOM), and GBK/GB18030 are supported; undecodable bytes, illegal byte sequences, or empty content fail with a clear error instead of sending garbled text to the model.
-- Long materials are excerpted within the budget (decks keep the start of each page) and may not be complete.
+- Long materials are excerpted within the budget and may not be complete.
 - First release is DSH-plugin-only; model output can be wrong, so verify it yourself.
 - Cancelled or disconnected runs are not saved.
 
