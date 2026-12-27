@@ -10,8 +10,9 @@ import path from 'node:path'
 import { Readable } from 'node:stream'
 import { fileURLToPath } from 'node:url'
 import vm from 'node:vm'
-import { buildPptx, buildImageOnlyPptx, buildPpt } from './fixtures.mjs'
-import { extractPresentation, ExtractionError } from '../lib/extract.js'
+import { buildPptx, buildImageOnlyPptx, buildPpt, utf8Bom, utf16Bom, gbkText, invalidTextBytes } from './fixtures.mjs'
+import { extractPresentation, extractText, ExtractionError } from '../lib/extract.js'
+import { FORMATS, SUPPORTED_EXTENSIONS, ACCEPT_ATTR, formatForName, isSupportedName, unsupportedTypeMessage } from '../lib/formats.js'
 import { createReviewService, ReviewError, DEFAULT_STORE_DIR, ROUTE_PREFIX, batchIdForIds, resolveStoreDir } from '../lib/service.js'
 import { registerHttpRoutes } from '../lib/http.js'
 import { buildDeckExcerpt, buildAnalysisMessages, buildCombinedAnalysisMessages, buildFollowupMessages } from '../lib/prompts.js'
@@ -126,7 +127,7 @@ await test('Prompts: combined notes cover every selected deck and shrink fairly 
   const big = decks.map(deck => ({ ...deck, text: deck.text + '长'.repeat(3000) }))
   const small = buildCombinedAnalysisMessages({ decks: big, deckBudget: 5000 })
   eq(small.truncated, true)
-  ok(small.user.includes('部分课件文字因长度限制被节选'))
+  ok(small.user.includes('部分资料文字因长度限制被节选'))
   ok(small.decks.every(deck => deck.truncated && deck.usedChars > 0), 'every deck keeps a readable slice')
   ok(small.system.length < 15000, 'combined prompt stays bounded')
 })
@@ -156,7 +157,7 @@ function makeMockLlm(mode = 'ok') {
         return
       }
       const lastUser = options.messages[options.messages.length - 1].content[0].text
-      const isAnalysis = (lastUser.includes('请基于上面的课件文字') || lastUser.includes('合并成一份可直接用于复习的「综合复习笔记」')) && !lastUser.includes('学生现在追问')
+      const isAnalysis = (/请基于上面的(课件|资料)文字/.test(lastUser) || lastUser.includes('合并成一份可直接用于复习的「综合复习笔记」')) && !lastUser.includes('学生现在追问')
       const reply = isAnalysis
         ? replyAnalysis
         : '追问回答：' + (lastUser.includes('互异性') ? '互异性保证集合元素不重复。' : '这是进一步的解释。')
@@ -294,7 +295,7 @@ await test('Service: selected decks become one persisted combined note with natu
   eq(streams.length, 1, 'all decks are summarized in one model call')
   const prompt = streams[0].options
   ok(prompt.system.includes('第3章_第1部分.pptx') && prompt.system.includes('第3章_第3部分.pptx'))
-  eq((prompt.system.match(/<课件 \d+ 文字>/g) || []).length, 3)
+  eq((prompt.system.match(/<资料 \d+ 文字>/g) || []).length, 3)
   ok(prompt.messages[0].content[0].text.includes('不是逐份写摘要'))
   const got = await service.getBatch([up2.file.id, up3.file.id, up1.file.id])
   eq(got.busy, null)
@@ -381,7 +382,7 @@ await test('Service: invalid type, bad magic, empty body, overflow size are reje
     logger: { warn() {}, error() {}, info() {} },
     maxUploadBytes: 1024,
   })
-  await assertNode.rejects(() => service.saveUpload('notes.txt', Readable.from([Buffer.from('hello')])), (error) => { rethrowCode(error, 'BAD_TYPE', 415); return true })
+  await assertNode.rejects(() => service.saveUpload('notes.docx', Readable.from([Buffer.from('hello')])), (error) => { rethrowCode(error, 'BAD_TYPE', 415); return true })
   await assertNode.rejects(() => service.saveUpload('fake.pptx', Readable.from([Buffer.from('definitely not a zip')])), (error) => { rethrowCode(error, 'BAD_FILE', 415); return true })
   await assertNode.rejects(() => service.saveUpload('empty.pptx', Readable.from([])), (error) => { rethrowCode(error, 'BAD_FILE', 415); return true })
   const chunks = []
@@ -666,7 +667,7 @@ await test('HTTP: owner-only routes cover list, upload, extract, analyze, ask an
     eq(res.headers.get('allow'), 'POST')
     res = await fetch(base + '/nope')
     eq(res.status, 404)
-    res = await fetch(base + '/upload?name=' + encodeURIComponent('bad.txt'), { method: 'POST', headers: { 'content-type': 'application/octet-stream' }, body: 'x' })
+    res = await fetch(base + '/upload?name=' + encodeURIComponent('bad.docx'), { method: 'POST', headers: { 'content-type': 'application/octet-stream' }, body: 'x' })
     eq(res.status, 415)
     json = await res.json()
     eq(json.error.code, 'BAD_TYPE')
@@ -838,7 +839,7 @@ await test('Package: manifest, patch, exports, locale metadata, icon, docs and r
   assert.ok(Array.isArray(pkg.dsh.client.inject) && pkg.dsh.client.inject.includes('@deepseek-ai/dsh-client-ui-sidebar'))
   for (const key of ['.', './client', './locale/*.json', './icon']) ok(pkg.exports[key], 'export ' + key)
   for (const key of ['index.js', 'client.js', 'cordis.patch.yml', 'icon.svg', 'README.md', 'lib', 'locale/*.json']) ok(pkg.files.includes(key), 'files includes ' + key)
-  for (const rel of ['index.js', 'client.js', 'lib/extract.js', 'lib/prompts.js', 'lib/service.js', 'lib/http.js', 'icon.svg', 'README.md', 'locale/zh.json', 'locale/en.json']) {
+  for (const rel of ['index.js', 'client.js', 'lib/extract.js', 'lib/formats.js', 'lib/prompts.js', 'lib/service.js', 'lib/http.js', 'icon.svg', 'README.md', 'locale/zh.json', 'locale/en.json']) {
     const stat = await fs.lstat(path.join(root, rel))
     ok(stat.isFile() && !stat.isSymbolicLink(), rel + ' is a regular file')
     ok(stat.size > 0, rel + ' is not empty')
@@ -1283,6 +1284,64 @@ await test('Client: store folder entry is disabled with a busy hint while a serv
   ok(change2 && change2.props.disabled === true && h2.text().includes('storeDir.busy')); h2.unmount()
 })
 
+// ---------------------------------------------------------------------------
+// 6. Text / Markdown materials and unified format registry (T-0043)
+await test('Formats: one registry drives backend rules and client accept/文案', async () => {
+  assert.deepEqual(Array.from(SUPPORTED_EXTENSIONS), ['.ppt', '.pptx', '.md', '.markdown', '.txt']); ok(formatForName('笔记.MD') && formatForName('a.TXT').method === 'text' && formatForName('a.MARKDOWN').method === 'md' && isSupportedName('DECK.PPTX')); for (const bad of ['旧讲义.doc', '论文.docx', '扫描.pdf', '图片.png']) eq(formatForName(bad), null, bad); ok(unsupportedTypeMessage().includes('.md') && unsupportedTypeMessage().includes('.txt'))
+  const code = fsSync.readFileSync(path.join(root, 'client.js'), 'utf8'); ok(code.includes("accept: '" + ACCEPT_ATTR + "'") && code.includes('/\\.(ppt|pptx|md|markdown|txt)$/i'), 'client accept and filter match backend')
+  const harness = readClientHarness('some-other-panel'); harness.plugin.apply(harness.ctx); const { zh, en } = harness.log.locale.dicts; for (const ext of SUPPORTED_EXTENSIONS) ok(zh['library.accept'].includes(ext) && en['library.accept'].includes(ext) && zh['upload.invalidType'].includes(ext) && en['upload.invalidType'].includes(ext), 'hints list ' + ext); ok(!zh['library.upload'].includes('课件') && !/courseware/i.test(en['library.upload'] + en['library.title'] + en['upload.invalidType']), 'neutral upload wording')
+})
+await test('Text: UTF-8/UTF-16/GBK decode reliably; empty, invalid bytes and binary spoof fail', () => {
+  const plain = extractText(Buffer.from('# 标题\n第一段正文', 'utf8'), 'md'); eq(plain.method, 'md'); eq(plain.slideCount, null); eq(plain.text, '# 标题\n第一段正文'); eq(extractText(utf8Bom('# BOM 标题\r\n正文'), 'md').text, '# BOM 标题\n正文'); eq(extractText(utf16Bom('第一行\r\n第二行'), 'text').text, '第一行\n第二行'); eq(extractText(utf16Bom('大端序文本', true), 'text').text, '大端序文本'); eq(extractText(gbkText, 'text').text, '复习资料：集合与映射')
+  const fails = (buf, pattern) => assertNode.throws(() => extractText(buf, 'text'), (error) => error instanceof ExtractionError && pattern.test(error.message)); fails(Buffer.alloc(0), /为空或只有空白/); fails(Buffer.from(' \n\t\r\n '), /为空或只有空白/); fails(invalidTextBytes, /编码无法识别/); fails(Buffer.from([0x50, 0x4b, 0x03, 0x04, 0x00, 0x00]), /不是纯文本/)
+})
+await test('Service: md/markdown/txt upload, list, extract with charCount and no slideCount', async () => {
+  const dir = path.join(tempRoot, 'text-formats'); const service = serviceFor(dir, makeMockLlm()); const md = await service.saveUpload('笔记.md', Readable.from([utf8Bom('# 集合\n互异性')])); const mk = await service.saveUpload('大纲.MARKDOWN', Readable.from([Buffer.from('## 映射\n单射与满射', 'utf8')])); const tx = await service.saveUpload('纯文本.TXT', Readable.from([gbkText]))
+  ok((await fs.readFile(path.join(dir, '笔记.md'))).equals(utf8Bom('# 集合\n互异性')), 'original bytes kept'); await fs.writeFile(path.join(dir, '忽略.pdf'), 'x', 'utf8'); await fs.writeFile(path.join(dir, '手动.Md'), '# 手动放入', 'utf8'); eq((await service.listCourseware()).files.length, 4, 'unknown types ignored, manually added md listed')
+  const dMd = await service.getCourseware(md.file.id); const dMk = await service.getCourseware(mk.file.id); const dTx = await service.getCourseware(tx.file.id); eq(dMd.file.extraction.method, 'md'); eq(dMd.file.extraction.slideCount, null); eq(dMd.file.extraction.charCount, '# 集合\n互异性'.length); eq(dMk.file.extraction.method, 'md'); eq(dMk.file.extraction.slideCount, null); eq(dMk.file.extraction.charCount, '## 映射\n单射与满射'.length); eq(dTx.file.extraction.method, 'text'); eq(dTx.file.extraction.slideCount, null); eq(dTx.file.extraction.charCount, '复习资料：集合与映射'.length); ok(dMd.file.extraction.warnings.length === 0 && dTx.file.extraction.warnings.length === 0)
+})
+await test('Service: .doc/.docx/PDF/image uploads are rejected with 415 and clear message', async () => {
+  const dir = path.join(tempRoot, 'unsupported'); const service = serviceFor(dir, makeMockLlm()); for (const name of ['旧讲义.doc', '论文.docx', '扫描.pdf', '图片.png', '压缩.zip']) await assertNode.rejects(() => service.saveUpload(name, Readable.from([Buffer.from('x')])), (error) => { rethrowCode(error, 'BAD_TYPE', 415); ok(error.message.includes('.md') && error.message.includes('.txt')); return true }); eq((await service.listCourseware()).files.length, 0); eq((await fs.readdir(path.join(dir, '.review-assistant'))).length, 0)
+})
+await test('Service: spoofed or empty text files fail clearly and are never cached as success', async () => {
+  const dir = path.join(tempRoot, 'text-bad'); const llm = makeMockLlm(); const service = serviceFor(dir, llm)
+  const cases = [[await service.saveUpload('伪装.md', Readable.from([Buffer.from([0x50, 0x4b, 0x03, 0x04, 0x00, 0x00])])), /不是纯文本/], [await service.saveUpload('空.txt', Readable.from([Buffer.alloc(0)])), /为空或只有空白/], [await service.saveUpload('空白.md', Readable.from([Buffer.from('  \n\t ')])), /为空或只有空白/], [await service.saveUpload('乱码.txt', Readable.from([invalidTextBytes])), /编码无法识别/]]
+  for (const [up, pattern] of cases) {
+    const detail = await service.getCourseware(up.file.id); eq(detail.file.extraction.ok, false); ok(pattern.test(detail.file.extraction.error), up.file.name); eq(JSON.parse(await fs.readFile(path.join(dir, '.review-assistant', up.file.id + '.json'), 'utf8')).extraction.ok, false, 'failure cached, never success'); await assertNode.rejects(() => service.analyze(up.file.id), (error) => { rethrowCode(error, 'EXTRACTION_FAILED', 422); return true })
+  }
+  await assertNode.rejects(() => service.saveUpload('文本冒充.pptx', Readable.from([Buffer.from('plain text')])), (error) => { rethrowCode(error, 'BAD_FILE', 415); return true }); eq(llm.calls.filter(call => call.kind === 'stream').length, 0, 'garbled text never reaches the model')
+})
+await test('Prompts: unpaged and mixed materials use neutral wording without fake pages', () => {
+  const messages = buildAnalysisMessages({ name: '笔记.md', slideCount: null, text: '第一章 集合\n\n第二章 映射', deckBudget: 8000 }); ok(messages.system.includes('资料名称：《笔记.md》') && messages.system.includes('<资料文字>') && !messages.system.includes('课件') && !messages.system.includes('共 1 页') && !messages.system.includes('按页节选') && messages.user.includes('请基于上面的资料文字') && messages.user.includes('不要考资料之外的知识') && !messages.user.includes('课件'))
+  const long = buildAnalysisMessages({ name: '长笔记.md', slideCount: null, text: ('段落甲'.repeat(400) + '\n\n').repeat(5), deckBudget: 4000 }); eq(long.truncated, true); ok(long.system.includes('按段节选') && !long.system.includes('按页节选') && long.user.includes('本次提供的资料文字是节选的，每段可能只保留了开头部分'))
+  const follow = buildFollowupMessages({ name: '笔记.md', slideCount: null, text: '第一章 集合', deckBudget: 8000, analysis: null, chat: [], question: '什么是集合？' }); ok(follow.system.includes('资料名称') && !follow.system.includes('课件') && follow.user.includes('资料中没有提到') && follow.user.includes('这份资料还没有生成提纲与自测题') && !follow.user.includes('课件') && buildDeckExcerpt('甲'.repeat(50) + '\n\n' + '乙'.repeat(50), 60).text.includes('后续内容因长度限制省略'))
+  const m = buildCombinedAnalysisMessages({ decks: [{ name: '课件一.pptx', slideCount: 2, text: '【第 1 页】\n极限\n\n【第 2 页】\n连续' }, { name: '笔记.md', slideCount: null, text: '第一章 集合\n\n第二章 映射' }, { name: '原文.txt', slideCount: null, text: '纯文本段落一\n\n纯文本段落二' }], deckBudget: 50000 }); ok(m.system.includes('[资料 1/3] 《课件一.pptx》，共 2 页') && m.system.includes('[资料 2/3] 《笔记.md》。') && m.system.includes('[资料 3/3] 《原文.txt》。') && !m.system.includes('null') && !m.system.includes('undefined') && !m.system.includes('份课件') && m.user.includes('3 份资料') && m.system.includes('第一章 集合') && m.system.includes('纯文本段落二'))
+  eq(m.decks.map(d => d.slideCount).join(','), '2,,'); eq(m.decks.every(d => !d.truncated), true)
+})
+await test('Service: md material analyzes, follows up and persists with neutral metadata', async () => {
+  const dir = path.join(tempRoot, 'text-single'); const llm = makeMockLlm(); const service = serviceFor(dir, llm); const up = await service.saveUpload('复习笔记.md', Readable.from([Buffer.from('# 集合\n集合中的元素具有互异性。', 'utf8')])); const analyzed = await service.analyze(up.file.id); eq(analyzed.file.extraction.method, 'md'); eq(analyzed.file.extraction.slideCount, null); eq(analyzed.analysis.deckTruncated, false)
+  const stream = llm.calls.find(call => call.kind === 'stream').options; ok(stream.system.includes('资料名称：《复习笔记.md》') && stream.system.includes('集合中的元素具有互异性') && !stream.system.includes('课件') && !stream.system.includes('共 1 页') && stream.messages[0].content[0].text.includes('请基于上面的资料文字'))
+  const asked = await service.ask(up.file.id, '互异性是什么意思？'); eq(asked.chat.length, 2); ok(asked.chat[1].content.includes('互异性')); const state = JSON.parse(await fs.readFile(path.join(dir, '.review-assistant', up.file.id + '.json'), 'utf8')); eq(state.extraction.slideCount, null); eq(state.analysis.content, analyzed.analysis.content); eq(state.chat.length, 2)
+  const listed = (await service.listCourseware()).files.find(file => file.id === up.file.id); eq(listed.hasAnalysis, true); eq(listed.chatCount, 2); eq(listed.extraction.slideCount, null)
+})
+await test('Service: pptx + md + txt mixed batch is order-independent and persisted', async () => {
+  const dir = path.join(tempRoot, 'text-mixed'); const llm = makeMockLlm(); const service = serviceFor(dir, llm); const deck = await service.saveUpload('01_课件.pptx', Readable.from([pptxBytes])); const note = await service.saveUpload('02_笔记.md', Readable.from([Buffer.from('# 笔记\n互异性与映射。', 'utf8')])); const raw = await service.saveUpload('03_原文.txt', Readable.from([gbkText]))
+  const record = await service.summarize([raw.file.id, deck.file.id, note.file.id]); eq(record.sources.map(s => s.name).join('|'), '01_课件.pptx|02_笔记.md|03_原文.txt'); eq(record.ids.join(','), [raw.file.id, deck.file.id, note.file.id].sort().join(',')); eq(record.sources.find(s => s.name.endsWith('.pptx')).slideCount, 2); eq(record.sources.filter(s => !s.name.endsWith('.pptx')).every(s => s.slideCount === null), true)
+  const prompt = llm.calls.find(call => call.kind === 'stream').options; ok(prompt.system.includes('《01_课件.pptx》，共 2 页') && prompt.system.includes('《02_笔记.md》。') && prompt.system.includes('复习资料：集合与映射')); eq((prompt.system.match(/<资料 \d+ 文字>/g) || []).length, 3); eq((await service.getBatch([note.file.id, raw.file.id, deck.file.id])).batch.id, record.id, 'tick order does not change batch id'); eq((await service.summarize([note.file.id, deck.file.id, raw.file.id])).id, record.id); await fs.access(path.join(dir, '.review-assistant', 'batches', record.id + '.json'))
+})
+await test('HTTP: text materials upload, extract and reject unsupported types', async () => {
+  const dir = path.join(tempRoot, 'http-text'); const service = serviceFor(dir, makeMockLlm()); let route = null; const dispose = registerHttpRoutes({ webServer: { register(options) { route = options; return () => {} } }, logger: { error() {}, warn() {}, info() {} } }, service); const server = http.createServer((req, res) => { route.handler(req, res, { principal: { kind: 'owner' } }) }); await new Promise(resolve => server.listen(0, '127.0.0.1', resolve)); const base = 'http://127.0.0.1:' + server.address().port + ROUTE_PREFIX
+  try {
+    let res = await fetch(base + '/upload?name=' + encodeURIComponent('接口笔记.MD'), { method: 'POST', headers: { 'content-type': 'application/octet-stream' }, body: utf8Bom('# 接口测试\n内容') }); eq(res.status, 201); const up = await res.json(); eq(up.file.name, '接口笔记.MD'); ok((await fs.readFile(path.join(dir, '接口笔记.MD'))).equals(utf8Bom('# 接口测试\n内容'))); res = await fetch(base + '/file?id=' + up.file.id); eq(res.status, 200); const detail = await res.json(); eq(detail.file.extraction.ok, true); eq(detail.file.extraction.method, 'md'); eq(detail.file.extraction.slideCount, null); eq((await (await fetch(base + '/files')).json()).files.length, 1)
+    res = await fetch(base + '/upload?name=' + encodeURIComponent('讲义.docx'), { method: 'POST', headers: { 'content-type': 'application/octet-stream' }, body: 'x' }); eq(res.status, 415); eq((await res.json()).error.code, 'BAD_TYPE'); ok(!fsSync.existsSync(path.join(dir, '讲义.docx')))
+  } finally { await new Promise(resolve => { server.closeAllConnections?.(); server.close(resolve) }); dispose() }
+})
+await test('Client: text material shows char count without fake pages; accept/upload follow the registry', async () => {
+  const md = { id: 'd'.repeat(24), name: '笔记.md', extraction: { ok: true, slideCount: null, charCount: 120, method: 'md' }, hasAnalysis: false, chatCount: 0, busy: null, size: 10, modifiedAt: '2026-01-01T00:00:00.000Z' }; const uploads = []
+  const fetchMock = mockFetch(async (url) => { if (url === '/api/ppt-review-assistant/files') return { body: { files: [md], storeDir: '/tmp/store', uploadsInProgress: false } }; if (url.startsWith('/api/ppt-review-assistant/file?')) return { body: { file: md, analysis: null, chat: [], storeDir: '/tmp/store' } }; if (url.startsWith('/api/ppt-review-assistant/upload?name=')) { uploads.push(decodeURIComponent(url.split('name=')[1])); return { status: 201, body: { file: md, storeDir: '/tmp/store' } } }; throw new Error('unexpected ' + url) })
+  const h = interactiveClientHarness(fetchMock); await h.flush(); const fileInput = () => h.nodes().find(n => n.type === 'input' && n.props.type === 'file'); eq(fileInput().props.accept, ACCEPT_ATTR); eq(h.textOf(h.nodes().find(n => n.props && n.props.className === 'dshr-fileMeta')), 'file.metaNoSlides')
+  fileInput().props.onChange({ target: { files: [{ name: '讲义.docx' }], value: 'x' } }); await h.flush(); ok(h.text().includes('upload.invalidType') && uploads.length === 0, 'unsupported file blocked before upload'); fileInput().props.onChange({ target: { files: [{ name: '课堂笔记.MD', text: '# 内容' }], value: 'x' } }); await h.flush(); eq(uploads.length, 1); eq(uploads[0], '课堂笔记.MD'); h.unmount()
+})
 // ---------------------------------------------------------------------------
 // Summary
 // ---------------------------------------------------------------------------

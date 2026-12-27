@@ -21,7 +21,7 @@ PPT Review Assistant: a local DSH plugin that turns courseware into review notes
 
 ### 上传方式
 
-- 在左侧栏打开「PPT 复习助手」，点「上传 PPT / PPTX」，可一次选择多份。
+- 在左侧栏打开「PPT 复习助手」，点「上传资料」，支持 `.ppt`、`.pptx`、`.md`、`.markdown`、`.txt`（扩展名不区分大小写），可一次选择多份。
 - 原文件原样保存，同名文件不覆盖。
 - 选择一份课件，点「生成复习提纲和自测题」；生成后可在「继续追问」里提问。
 - 在列表勾选多份课件，点「合并总结所选（N 份）」生成综合复习笔记。
@@ -35,13 +35,14 @@ PPT Review Assistant: a local DSH plugin that turns courseware into review notes
 ### 隐私声明
 
 - 原文件、抽取文字、生成的笔记与问答记录只保存在本机资料目录。
-- 生成复习笔记、合并总结或继续追问时，选中的课件抽取文字和你的问题会发送给 DSH 当前默认模型提供方。
+- 生成复习笔记、合并总结或继续追问时，选中资料的抽取文字和你的问题会发送给 DSH 当前默认模型提供方。
 - 插件不收集遥测，不向其他服务上传文件。
 
 ### 已知限制
 
-- 纯图片/扫描版或加密 PPT/PPTX 无法抽取文字。
-- 超长课件会按页节选，可能不是全文。
+- 不支持 `.doc`、`.docx`（后续补充）、PDF、图片和加密文档；纯图片/扫描版或加密 PPT/PPTX 无法抽取文字。
+- Markdown/TXT 按纯文本解码，支持 UTF-8（含 BOM）、UTF-16LE/BE（带 BOM）、GBK/GB18030；编码无法识别、含非法字节或内容为空时会明确报错，不会把乱码送给模型。
+- 超长资料会按预算节选（PPT 按页保留开头），可能不是全文。
 - 首版仅支持 DSH 插件形态；模型输出可能有误，请自行核对。
 - 取消或断连时，本次未完成的结果不会保存。
 
@@ -66,7 +67,7 @@ PPT Review Assistant: a local DSH plugin that turns courseware into review notes
 
 ### Usage
 
-- Open PPT Review Assistant in the left sidebar and click Upload PPT / PPTX (multiple files allowed).
+- Open PPT Review Assistant in the left sidebar and click Upload materials (multiple files allowed); `.ppt`, `.pptx`, `.md`, `.markdown`, and `.txt` are supported (case-insensitive extensions).
 - Originals are stored unchanged; existing files with the same name are not overwritten.
 - Select a deck → Generate review outline and self-test questions; then use Follow-up to ask questions.
 - Select multiple decks in the list → Combine selected (N) to create a combined review note.
@@ -80,13 +81,14 @@ PPT Review Assistant: a local DSH plugin that turns courseware into review notes
 ### Privacy
 
 - Originals, extracted text, notes, and Q&A records stay in the local store.
-- Extracted text from selected decks and your questions are sent to the currently configured default DSH model provider when generating, combining, or asking.
+- Extracted text from selected materials and your questions are sent to the currently configured default DSH model provider when generating, combining, or asking.
 - No telemetry; no uploads to other services.
 
 ### Known limitations
 
-- Scanned/image-only or encrypted PPT/PPTX files cannot be text-extracted.
-- Long decks are truncated page by page and may not be complete.
+- `.doc`, `.docx` (planned), PDF, images, and encrypted documents are not supported; scanned/image-only or encrypted PPT/PPTX files cannot be text-extracted.
+- Markdown/TXT are decoded as plain text: UTF-8 (with BOM), UTF-16LE/BE (with BOM), and GBK/GB18030 are supported; undecodable bytes, illegal byte sequences, or empty content fail with a clear error instead of sending garbled text to the model.
+- Long materials are excerpted within the budget (decks keep the start of each page) and may not be complete.
 - First release is DSH-plugin-only; model output can be wrong, so verify it yourself.
 - Cancelled or disconnected runs are not saved.
 
